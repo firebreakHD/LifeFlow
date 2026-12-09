@@ -1,5 +1,5 @@
 name: LifeFlow
-version: "0.3.0"
+version: "0.4.0"
 slug: lifeflow
 description: Kartenbasierte Missionen für zwei Personen
 arch:
@@ -29,6 +29,7 @@ options:
   public_url: ""
   map_style: https://tiles.openfreemap.org/styles/positron
   fallback_style: https://tiles.openfreemap.org/styles/liberty
+  route_service: https://routing.openstreetmap.de/routed-car
   geocoder: https://photon.komoot.io
   overpass: ""
   timezone: Europe/Vienna
@@ -43,6 +44,7 @@ schema:
   public_url: str
   map_style: url
   fallback_style: url
+  route_service: url
   geocoder: url
   overpass: str
   timezone: str

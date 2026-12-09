@@ -1,14 +1,14 @@
 import { db } from './db.js';
 import { HttpError } from './auth.js';
 
-const eventKinds = {active: 'accepted', done: 'completed', open: 'reopened'};
+const eventKinds = {active: 'accepted', done: 'completed', open: 'reopened', step_checked: 'step_checked'};
 const pageSize = 25;
 
-export function recordMissionEvent(mission, actor, status, now) {
+export function recordMissionEvent(mission, actor, status, now, detail = '') {
   const {lastInsertRowid} = db.prepare(`INSERT INTO mission_events
-    (recipient_id, mission_id, mission_title, actor_name, kind, created_at)
-    VALUES (?, ?, ?, ?, ?, ?)`).run(
-    mission.creator_id, mission.id, mission.title, actor.username, eventKinds[status], now,
+    (recipient_id, mission_id, mission_title, actor_name, kind, created_at, detail)
+    VALUES (?, ?, ?, ?, ?, ?, ?)`).run(
+    mission.creator_id, mission.id, mission.title, actor.username, eventKinds[status], now, detail,
   );
   db.prepare(`INSERT INTO push_deliveries (event_id, endpoint, next_at)
     SELECT ?, endpoint, ? FROM push_devices WHERE user_id=?`)
@@ -23,7 +23,7 @@ export function unreadCount(user) {
 export function notificationPage(user, query) {
   const before = query.has('before') ? Number(query.get('before')) : Number.MAX_SAFE_INTEGER;
   if (!Number.isSafeInteger(before) || before < 1) throw new HttpError(400, 'Ungültige Meldungsseite.');
-  const rows = db.prepare(`SELECT id, mission_id, mission_title, actor_name, kind, created_at, read_at
+  const rows = db.prepare(`SELECT id, mission_id, mission_title, actor_name, kind, created_at, read_at, detail
     FROM mission_events WHERE recipient_id=? AND id<? ORDER BY id DESC LIMIT ?`)
     .all(user.id, before, pageSize + 1);
   const items = rows.slice(0, pageSize);

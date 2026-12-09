@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.4.0
+
+- Pinke Neonroute mit ungefährer Entfernung. Bei Ausfall des Routendiensts bleibt eine gestrichelte, beschriftete Luftlinie sichtbar.
+- Aktive Aufträge oben in der Liste, mit Goldkontur auf der Karte und in der Liste. Erledigte Ziele sind optional als grüne Haken sichtbar.
+- Optionale Zeitfenster mit Sanduhr und Countdown. Tagesaufträge erscheinen für jeden neuen Tag mit eigener Checkliste.
+- Jeder neu abgehakte Punkt erscheint in den Meldungen des Partners und kann zusätzlich einen Handy-Push auslösen.
+- Helle, farbige und dunkle 2D-Kartenstile sowie angepasste Formulare und Bestätigungsfenster ohne sichtbare Scrollleisten.
+
 ## 0.3.0
 
 - Die Anmeldung bestätigt das Sitzungscookie, bevor die Karte erscheint. LifeFlow zeigt bei einer unterbrochenen Home-Assistant-Sitzung einen Hinweis ohne Neuladeschleife.

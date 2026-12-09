@@ -126,6 +126,50 @@ const migrations = [`
     PRIMARY KEY (event_id, endpoint)
   ) STRICT;
   CREATE INDEX push_deliveries_due ON push_deliveries(next_at);
+`, `
+  ALTER TABLE quests ADD COLUMN window_end TEXT NOT NULL DEFAULT '';
+  ALTER TABLE quests ADD COLUMN daily_root TEXT;
+  ALTER TABLE quests ADD COLUMN daily_day TEXT;
+  CREATE UNIQUE INDEX quests_daily_instance ON quests(daily_root, daily_day) WHERE daily_root IS NOT NULL;
+  CREATE TABLE daily_rules (
+    root_id TEXT PRIMARY KEY REFERENCES quests(id) ON DELETE CASCADE
+  ) STRICT;
+  CREATE TABLE daily_skips (
+    root_id TEXT NOT NULL REFERENCES daily_rules(root_id) ON DELETE CASCADE,
+    day TEXT NOT NULL,
+    PRIMARY KEY (root_id, day)
+  ) STRICT;
+  CREATE TABLE mission_steps (
+    id TEXT PRIMARY KEY,
+    mission_id TEXT NOT NULL REFERENCES quests(id) ON DELETE CASCADE,
+    position INTEGER NOT NULL,
+    label TEXT NOT NULL,
+    checked INTEGER NOT NULL DEFAULT 0 CHECK (checked IN (0, 1))
+  ) STRICT;
+  CREATE INDEX mission_steps_order ON mission_steps(mission_id, position);
+
+  CREATE TABLE extended_events (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    recipient_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    mission_id TEXT NOT NULL,
+    mission_title TEXT NOT NULL,
+    actor_name TEXT NOT NULL,
+    kind TEXT NOT NULL CHECK (kind IN ('accepted', 'completed', 'reopened', 'step_checked')),
+    created_at TEXT NOT NULL,
+    read_at TEXT,
+    detail TEXT NOT NULL DEFAULT ''
+  ) STRICT;
+  INSERT INTO extended_events (id, recipient_id, mission_id, mission_title, actor_name, kind, created_at, read_at)
+    SELECT id, recipient_id, mission_id, mission_title, actor_name, kind, created_at, read_at FROM mission_events;
+  UPDATE sqlite_sequence SET seq=MAX(seq, COALESCE(
+    (SELECT seq FROM sqlite_sequence WHERE name='mission_events'), 0)) WHERE name='extended_events';
+  INSERT INTO sqlite_sequence (name, seq)
+    SELECT 'extended_events', seq FROM sqlite_sequence WHERE name='mission_events'
+    AND NOT EXISTS (SELECT 1 FROM sqlite_sequence WHERE name='extended_events');
+  DROP TABLE mission_events;
+  ALTER TABLE extended_events RENAME TO mission_events;
+  CREATE INDEX mission_events_recipient ON mission_events(recipient_id, id DESC);
+  CREATE INDEX mission_events_unread ON mission_events(recipient_id) WHERE read_at IS NULL;
 `];
 
 // Rebuilding a referenced table requires foreign keys to be off before BEGIN.

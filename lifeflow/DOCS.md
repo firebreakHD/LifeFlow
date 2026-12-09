@@ -41,6 +41,16 @@ MapLibre lädt Kartendaten direkt vom konfigurierten Anbieter. Dieser sieht die 
 - Die relative API unter `api/v1/` stellt `session`, `setup`, `login`, `redeem`, `invite`, `role`, `password`, `logout`, `missions`, `search`, `reverse` und `places` bereit. Der Browser sendet `X-LifeFlow-Request: 1`. Die Session liegt in einem HttpOnly-Cookie. Eine stabile `requestId` macht die Auftragserstellung bei Wiederholung idempotent. `updatedAt` verhindert, dass veraltete Bearbeitungen neuere Zustände überschreiben.
 - Bei einer Passwortänderung werden vorhandene Sitzungen beendet. Bei verlorenem Passwort kann ein Betreiber mit Zugriff auf das laufende Containerdateisystem `node /app/recover.js <Benutzername>` verwenden und das neue Passwort über Standardeingabe übergeben. Im Container wird `/data` verwendet. Bei typischen HAOS-Installationen braucht dieser Wartungsvorgang administrativen Zugriff auf den Add-on-Container oder eine Wiederherstellung aus einem gesicherten Stand.
 
+## Aufträge planen und ausführen
+
+- **Neonroute** zeichnet die ungefähre Auto-Straßenroute von deiner aktuellen Position zur ausgewählten Mission. Während die Route geladen wird oder wenn der Dienst ausfällt, zeigt LifeFlow eine gestrichelte Luftlinie. Die Entfernungsangabe trägt jeweils den Zusatz „ca.“. **Navigation** öffnet weiterhin die Karten-App des Geräts.
+- Für ein **Zeitfenster** trägst du eine Start- und eine spätere Endzeit am selben Tag ein. Ohne Datum wird der heutige Tag in der eingestellten Zeitzone verwendet. Die Sanduhr zeigt die Zeit bis zum Beginn oder bis zum Ende.
+- **Täglich wiederholen** erstellt ab dem gewünschten Datum pro Tag einen Auftrag mit eigenen Checklistenpunkten. Nach einer Auszeit wird der aktuelle Tag ergänzt. Änderungen an der ursprünglichen Vorlage gelten ab der nächsten Erzeugung. Über **Serie stoppen** beendest du weitere Wiederholungen und behältst bestehende Aufträge. In **Missionen** lassen sich Tagesaufträge ausblenden.
+- Der Partner ergänzt beim Anlegen bis zu zwölf **Checklistenpunkte**. Nach der Annahme kann der Spieler sie einzeln abhaken. Bei jedem neu abgehakten Punkt bekommt der Partner eine Meldung. Die Mission lässt sich abschließen, sobald alle Punkte erledigt sind.
+- Unter **Einstellungen** lassen sich die farbige 2D- oder die Nachtkarte sowie grüne Haken für abgeschlossene Ziele einschalten.
+
+Für Straßenrouten sendet LifeFlow Start und Ziel erst beim Antippen von **Neonroute** an den konfigurierten Routendienst. Der Standard ist der öffentliche, für gelegentliche interaktive Nutzung vorgesehene OSRM-Dienst von FOSSGIS. In der Home-Assistant-Konfiguration kann unter `route_service` ein eigener kompatibler Dienst eingetragen werden. [Routendienst](https://routing.openstreetmap.de/)
+
 ## Missionsmeldungen und Push
 
 Das Glockensymbol zeigt dem Partner neue Ereignisse zu selbst erstellten Missionen. Beim Annehmen, Abschließen oder Wiederöffnen speichert LifeFlow die Uhrzeit und den Spieler. Über **Alle gelesen** lässt sich der Ungelesen-Zähler zurücksetzen. Der Zähler neben **Missionen** zählt die angezeigten Missionen einschließlich abgeschlossener Aufträge.

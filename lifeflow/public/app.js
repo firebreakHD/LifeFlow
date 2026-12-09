@@ -26,6 +26,7 @@ const paths = {
   pharmacy:
     '<rect x="3" y="3" width="18" height="18" rx="4"/><path d="M12 7v10M7 12h10"/>',
   search: '<circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 5 5"/>',
+  hourglass: '<path d="M5 3h14M5 21h14M7 3v3c0 3 2 4 5 6-3 2-5 3-5 6v3m10-18v3c0 3-2 4-5 6 3 2 5 3 5 6v3"/>',
   bell: '<path d="M18 8a6 6 0 0 0-12 0c0 7-2 7-2 9h16c0-2-2-2-2-9m-8 12a2 2 0 0 0 4 0"/>',
   filter:
     '<path d="M4 6h16M7 12h10M10 18h4"/><circle cx="8" cy="6" r="2" fill="currentColor"/><circle cx="16" cy="12" r="2" fill="currentColor"/>',
@@ -234,7 +235,8 @@ function fallbackMap() {
   schedulePlaces();
   statusText();
 }
-function startVector(style = appConfig.mapStyle, useFallback = true) {
+function startVector(style = preferredMapStyle(), useFallback = true) {
+  if (useFallback) mapAppearance = style;
   if (!window.maplibregl) return fallbackMap();
   function failed() {
     if (vectorReady) return;
@@ -285,6 +287,7 @@ function startVector(style = appConfig.mapStyle, useFallback = true) {
         vector.addLayer({ id: "lifeflow-poi-source", type: "circle",
           source: "openmaptiles", "source-layer": "poi", paint: { "circle-opacity": 0 } });
       }
+      applyNeonRoute();
       syncCamera();
       markerDensityZoom = zoom;
       drawTiles();
@@ -361,7 +364,7 @@ function addMarker(p, type, selected, cb, position) {
     "map-pin " +
     type +
     (selected ? " selected" : "") +
-    (p.status === "active" ? " active" : "");
+    (p.status === "active" ? " active" : p.status === "done" ? " done" : "");
   if (b.className !== className) b.className = className;
   b.style.translate = `${x}px ${y}px`;
   const label = p.title || p.name || "Standort";
@@ -379,7 +382,7 @@ function addMarker(p, type, selected, cb, position) {
     }
     return;
   }
-  let symbol = placeIcon(p.cat);
+  let symbol = type === "quest" && p.status === "done" ? "check" : placeIcon(p.cat);
   if (b.dataset.symbol !== symbol) {
     b.innerHTML = ico(symbol);
     b.dataset.symbol = symbol;
@@ -416,7 +419,7 @@ function drawMarkers() {
     shownPlaces = count;
     statusText();
   }
-  for (let q of quests.filter((q) => q.status !== "done"))
+  for (let q of quests.filter((q) => q.status !== "done" || settings.showCompleted))
     addMarker(q, "quest", selection === q.id, () => {
       draft = null;
       focusPlace = null;
@@ -476,6 +479,7 @@ function newDraft() {
   return {
     title: "",
     description: "",
+    checklist: [],
     cat: "other",
     date: "",
     time: "",
@@ -496,7 +500,7 @@ function draftIcon() {
 function editMission(q) {
   selection = null;
   focusPlace = null;
-  draft = { ...q, cat: q.place_category, requestId: requestId() };
+  draft = { ...q, checklist: q.checklist.map((step) => ({...step})), cat: q.place_category, requestId: requestId() };
   renderSheet();
   drawMarkers();
 }
@@ -672,6 +676,121 @@ window.addEventListener("resize", () => {
   if (tab === "list") renderPage();
   positionPicker();
 });
+let neonRoute = null;
+let routeRequest = 0;
+let mapAppearance;
+const routeSource = "lifeflow-neon";
+
+function applyNeonRoute() {
+  const label = $("neonMapLabel");
+  label.classList.toggle("hidden", !neonRoute);
+  label.textContent = neonRoute ? routeDistanceText() : "";
+  if (!vectorReady || !vector) return;
+  const points = neonRoute?.points;
+  const features = points ? [{type: "Feature", properties: {}, geometry: {type: "LineString", coordinates: points}}] : [];
+  const data = {type: "FeatureCollection", features};
+  const source = vector.getSource(routeSource);
+  if (!source && !points) return;
+  if (source) source.setData(data);
+  else {
+    vector.addSource(routeSource, {type: "geojson", data});
+    const layout = {"line-cap": "round", "line-join": "round"};
+    for (const [id, color, width, opacity, blur] of [
+      ["neon-glow", "#fb60b8", 15, 0.75, 4],
+      ["neon-outline", "#460c54", 8, 0.92, 0],
+      ["neon-path", "#ff96de", 4, 1, 0],
+    ]) {
+      vector.addLayer({id, type: "line", source: routeSource, layout,
+        paint: {"line-color": color, "line-width": width, "line-opacity": opacity, "line-blur": blur}});
+    }
+  }
+  vector.setPaintProperty("neon-path", "line-dasharray", neonRoute?.road ? null : [2, 1.5]);
+}
+
+function routeDistanceText() {
+  const number = new Intl.NumberFormat("de-AT", {maximumFractionDigits: 1});
+  const distance = neonRoute.meters < 1000 ? number.format(Math.round(neonRoute.meters)) + " m"
+    : number.format(neonRoute.meters / 1000) + " km";
+  return "ca. " + distance + " · " + (neonRoute.road ? "Straßenroute" : "Luftlinie");
+}
+
+function routePreviewLabel(mission) {
+  return neonRoute?.id === mission.id
+    ? `<span class="neon-label">${ico("nav")} ${E(routeDistanceText())}</span>` : "";
+}
+
+function distanceBetween(from, to) {
+  const rad = Math.PI / 180;
+  const value = Math.sin((to.lat - from.lat) * rad / 2) ** 2 +
+    Math.cos(from.lat * rad) * Math.cos(to.lat * rad) * Math.sin((to.lng - from.lng) * rad / 2) ** 2;
+  return 12_742_000 * Math.asin(Math.sqrt(Math.min(1, value)));
+}
+
+function clearNeonRoute() {
+  if (!neonRoute) return;
+  routeRequest++;
+  neonRoute = null;
+  applyNeonRoute();
+}
+
+function frameRoute(points) {
+  if (!vectorReady) return;
+  const bounds = new maplibregl.LngLatBounds();
+  for (const point of points) bounds.extend(point);
+  const height = $("map").clientHeight;
+  const width = $("map").clientWidth;
+  vector.fitBounds(bounds, {padding: Math.min(42, Math.floor(Math.min(height, width) / 5)), maxZoom: 16, duration: 360});
+}
+
+async function toggleNeonRoute(mission) {
+  if (neonRoute?.id === mission.id) {
+    clearNeonRoute();
+    renderSheet();
+    return;
+  }
+  if (!userPos) return toast("Gib zuerst deinen Standort über das Standort-Symbol frei.");
+  const from = {lat: userPos.lat, lng: userPos.lng};
+  const to = {lat: mission.lat, lng: mission.lng};
+  const request = ++routeRequest;
+  neonRoute = {id: mission.id, meters: distanceBetween(from, to), road: false,
+    points: [[from.lng, from.lat], [to.lng, to.lat]]};
+  applyNeonRoute();
+  frameRoute(neonRoute.points);
+  renderSheet();
+  try {
+    const data = await api("route", {method: "POST", body: {from, to}});
+    if (request !== routeRequest || selection !== mission.id) return;
+    neonRoute = {...data, id: mission.id, road: true};
+    applyNeonRoute();
+    if (tab === "map") frameRoute(neonRoute.points);
+    if (tab === "map") renderSheet();
+  } catch {
+    // Keep the visibly labeled straight-line estimate if the router is offline.
+  }
+}
+
+function preferredMapStyle() {
+  if (settings.mapAppearance === "night") return appConfig.nightStyle;
+  if (settings.mapAppearance === "color") return appConfig.fallbackStyle;
+  return appConfig.mapStyle;
+}
+
+function applyMapAppearance() {
+  const preferred = preferredMapStyle();
+  if (mapAppearance === preferred || (!vector && vectorLoading)) return;
+  clearTimeout(vectorTimeout);
+  vectorReady = false;
+  vectorLoading = true;
+  tilesOk = false;
+  vectorSize = "";
+  $("map").append($("markers"));
+  $("map").classList.remove("vector-native");
+  $("vectorMap").style.display = "";
+  vector?.remove();
+  vector = null;
+  startVector();
+}
+
 function openRoute(p) {
   window.open(
     routeURL(p, settings.routeProvider || "auto"),
@@ -689,9 +808,103 @@ function status(q) {
       ? "Abgeschlossen"
       : "Neue Mission";
 }
+function checklistEditor() {
+  const list = $("checklistEditor");
+  if (!list) return;
+  list.innerHTML = draft.checklist.map((step, index) => `<div class="checklist-edit-row">
+    <input type="text" maxlength="100" data-step-label="${index}" aria-label="Punkt ${index + 1}" placeholder="z. B. Milch besorgen" value="${E(step.label)}">
+    <button class="secondary" type="button" data-remove-step="${index}" aria-label="Punkt ${index + 1} entfernen">${ico("close")}</button>
+    </div>`).join("");
+  $("addChecklistStep").disabled = draft.checklist.length >= 12;
+}
+
+function missionChecklist(mission, canPlay) {
+  if (!mission.checklist?.length) return "";
+  const enabled = canPlay && mission.status === "active";
+  return `<section class="mission-checklist"><h3>Checkliste <small>${mission.checklist.filter((step) => step.checked).length}/${mission.checklist.length}</small></h3>
+    ${mission.checklist.map((step) => enabled
+      ? `<button class="checklist-line ${step.checked ? "checked" : ""}" type="button" data-mission-step="${E(step.id)}" aria-pressed="${Boolean(step.checked)}"><span class="check-mark">${step.checked ? ico("check") : ""}</span><span>${E(step.label)}</span></button>`
+      : `<div class="checklist-line ${step.checked ? "checked" : ""}"><span class="check-mark" aria-label="${step.checked ? "Erledigt" : "Offen"}">${step.checked ? ico("check") : ""}</span><span>${E(step.label)}</span></div>`).join("")}</section>`;
+}
+
+function missionWindow(mission) {
+  if (!mission.window_end_at || mission.status === "done") return "";
+  return `<span class="mission-window" data-window-start="${E(mission.window_start_at)}" data-window-end="${E(mission.window_end_at)}">
+    ${ico("hourglass")} <span></span></span>`;
+}
+
+function refreshWindows() {
+  const now = Date.now();
+  for (const badge of document.querySelectorAll(".mission-window")) {
+    const start = Date.parse(badge.dataset.windowStart);
+    const end = Date.parse(badge.dataset.windowEnd);
+    const seconds = Math.max(0, Math.ceil(((now < start ? start : end) - now) / 1000));
+    const days = Math.floor(seconds / 86400);
+    const hours = Math.floor(seconds % 86400 / 3600);
+    const minutes = Math.floor(seconds % 3600 / 60);
+    const time = days ? `${days} T ${hours} Std` : hours ? `${hours} Std ${minutes} Min` : `${minutes}:${String(seconds % 60).padStart(2, "0")}`;
+    badge.classList.toggle("window-expired", now >= end);
+    badge.style.setProperty("--time-left", Math.max(0, Math.min(100, (end - now) * 100 / Math.max(1, end - start))) + "%");
+    badge.lastElementChild.textContent = now >= end ? "Zeitfenster abgelaufen" : now < start ? "Start in " + time : time + " übrig";
+  }
+}
+setInterval(refreshWindows, 1000);
+
+async function checkMissionStep(mission, button) {
+  const step = mission.checklist.find((item) => item.id === button.dataset.missionStep);
+  if (!step || missionWritePending) return;
+  const buttons = $("sheet").querySelectorAll("[data-mission-step]");
+  buttons.forEach((item) => { item.disabled = true; });
+  try {
+    await mutateMission(button, async () => {
+      const data = await api("missions/" + mission.id + "/steps/" + step.id, {
+        method: "PATCH", body: {checked: !step.checked, updatedAt: mission.updated_at},
+      });
+      applyMission(data.mission);
+    });
+  } finally {
+    buttons.forEach((item) => { item.disabled = false; });
+  }
+}
+
+function stopMissionSeries(mission, button) {
+  return mutateMission(button, async () => {
+    const data = await api("missions/" + mission.id + "/daily", {method: "DELETE"});
+    applyMission(data.mission);
+    for (const match of quests) {
+      if (match.daily_root === mission.daily_root) match.daily_enabled = false;
+    }
+    toast("Tagesaufträge der Serie gestoppt");
+  });
+}
+
+function confirmMissionAction(title, message, actionLabel, onConfirm) {
+  const dialog = document.createElement("dialog");
+  dialog.className = "mission-dialog";
+  dialog.setAttribute("aria-label", title);
+  dialog.innerHTML = `<form method="dialog"><h2>${E(title)}</h2><p>${E(message)}</p>
+    <div class="actions"><button class="secondary" value="cancel" autofocus>Abbrechen</button>
+    <button class="primary" value="confirm">${E(actionLabel)}</button></div></form>`;
+  document.querySelector(".shell").append(dialog);
+  dialog.addEventListener("close", () => {
+    dialog.remove();
+    if (dialog.returnValue === "confirm") onConfirm();
+  }, {once: true});
+  dialog.showModal();
+}
+
 function renderSheet() {
+  if (neonRoute && neonRoute.id !== selection) clearNeonRoute();
+  const sheet = $("sheet");
+  const key = draft ? (draft.id || "draft") : selection || focusPlace?.id || "";
+  const previous = sheet.dataset.panelKey === key ? sheet.querySelector(".panel-viewport")?.scrollTop || 0 : 0;
   renderSheetContent();
-  if ($("sheet").firstElementChild) paginatePanel($("sheet"));
+  sheet.dataset.panelKey = key;
+  refreshWindows();
+  if (sheet.firstElementChild) {
+    paginatePanel(sheet);
+    sheet.querySelector(".panel-viewport").scrollTop = previous;
+  }
 }
 function renderSheetContent() {
   closePicker();
@@ -705,7 +918,13 @@ function renderSheetContent() {
     const recipient = draft.id
       ? `<div class="recipient-fixed">Für <strong>${E(draft.recipient_name || "zugewiesenes Konto")}</strong></div>`
       : `<div class="recipient-field"><label for="recipientId">Für Spieler</label><select id="recipientId" name="recipientId" required>${recipientOptions()}</select></div>`;
-    s.innerHTML = `<div class="handle"></div><div class="sheet-head"><h2>${draft.id ? "Mission bearbeiten" : "Neue Mission"}</h2><button class="x" id="closeSheet" aria-label="Abbrechen">${ico("close")}</button></div><form class="form" id="missionForm">${recipient}<div class="selection"><span id="draftSymbol">${ico(draftIcon())}</span><span id="addressPreview">${draft.lat === null ? "Ort auf Karte wählen oder Adresse suchen" : E(settings.showAddress ? "Standort ausgewählt" : draft.address)}</span></div>${settings.showAddress ? `<input id="addressField" disabled aria-label="Ausgewählter Ort" value="${E(draft.address)}" placeholder="Noch kein Ort ausgewählt">` : ""}<div><label for="title">Was soll erledigt werden? *</label><input id="title" name="title" required maxlength="80" placeholder="z. B. Kaffee holen" value="${E(draft.title)}"></div><div class="split"><div class="picker-field"><label for="date">Datum <span class="optional">optional</span></label><div class="fieldwrap"><input id="date" name="date" type="text" inputmode="numeric" placeholder="TT.MM.JJJJ" maxlength="10" autocomplete="off" value="${E(dateDisplay(draft.date))}"><span class="fieldicon" id="dateIcon">${calendarIcon}</span></div></div><div class="picker-field"><label for="time">Uhrzeit <span class="optional">optional</span></label><div class="fieldwrap"><input id="time" name="time" type="text" inputmode="numeric" placeholder="HH:MM" maxlength="5" autocomplete="off" value="${E(draft.time)}"><span class="fieldicon" id="timeIcon">${clockIcon}</span></div></div></div><div><label for="description">Beschreibung <span class="optional">optional</span></label><textarea id="description" name="description" maxlength="500" rows="1" placeholder="Zusätzliche Infos …">${E(draft.description)}</textarea></div><button class="primary" type="submit">${ico("plus")} ${draft.id ? "Änderungen speichern" : "Mission hinzufügen"}</button></form>`;
+    s.innerHTML = `<div class="handle"></div><div class="sheet-head"><h2>${draft.id ? "Mission bearbeiten" : "Neue Mission"}</h2><button class="x" id="closeSheet" aria-label="Abbrechen">${ico("close")}</button></div><form class="form" id="missionForm">${recipient}<div class="selection"><span id="draftSymbol">${ico(draftIcon())}</span><span id="addressPreview">${draft.lat === null ? "Ort auf Karte wählen oder Adresse suchen" : E(settings.showAddress ? "Standort ausgewählt" : draft.address)}</span></div>${settings.showAddress ? `<input id="addressField" disabled aria-label="Ausgewählter Ort" value="${E(draft.address)}" placeholder="Noch kein Ort ausgewählt">` : ""}<div><label for="title">Was soll erledigt werden? *</label><input id="title" name="title" required maxlength="80" placeholder="z. B. Kaffee holen" value="${E(draft.title)}"></div><div class="split"><div class="picker-field"><label for="date">Datum <span class="optional">optional</span></label><div class="fieldwrap"><input id="date" name="date" type="text" inputmode="numeric" placeholder="TT.MM.JJJJ" maxlength="10" autocomplete="off" value="${E(dateDisplay(draft.date))}"><span class="fieldicon" id="dateIcon">${calendarIcon}</span></div></div><div class="picker-field"><label for="time">Uhrzeit / Beginn <span class="optional">optional</span></label><div class="fieldwrap"><input id="time" name="time" type="text" inputmode="numeric" placeholder="HH:MM" maxlength="5" autocomplete="off" value="${E(draft.time)}"><span class="fieldicon" id="timeIcon">${clockIcon}</span></div></div></div><div><label for="description">Beschreibung <span class="optional">optional</span></label><textarea id="description" name="description" maxlength="500" rows="1" placeholder="Zusätzliche Infos …">${E(draft.description)}</textarea></div>
+      <div class="mission-options"><div><label for="windowEnd">Bis <span class="optional">optional</span></label><input id="windowEnd" name="window_end" maxlength="5" inputmode="numeric" placeholder="HH:MM" value="${E(draft.window_end || "")}"></div>
+      ${draft.id ? (draft.daily_root === draft.id && draft.daily_enabled ? '<p class="note">Änderungen an dieser Vorlage gelten auch für künftige Tage.</p>' : "") :
+          `<label class="daily-create"><input id="repeatDaily" type="checkbox" ${draft.daily ? "checked" : ""}> Täglich wiederholen</label>`}</div>
+      <div class="checklist-editor"><div class="checklist-editor-head"><strong>Checkliste</strong>
+      <button id="addChecklistStep" type="button" class="secondary" aria-label="Checklistenpunkt hinzufügen">${ico("plus")} Punkt</button></div><div id="checklistEditor"></div></div>
+      <button class="primary" type="submit">${ico("plus")} ${draft.id ? "Änderungen speichern" : "Mission hinzufügen"}</button></form>`;
     if ($("recipientId")) $("recipientId").value = draft.recipientId;
     $("closeSheet").onclick = () => {
       draft = null;
@@ -715,7 +934,27 @@ function renderSheetContent() {
       drawMarkers();
     };
     bindPickers();
+    checklistEditor();
+    $("addChecklistStep").onclick = () => {
+      draft.checklist.push({label: ""});
+      checklistEditor();
+      $("checklistEditor").lastElementChild?.querySelector("input").focus();
+    };
+    $("checklistEditor").onclick = (event) => {
+      const button = event.target.closest("[data-remove-step]");
+      if (!button) return;
+      draft.checklist.splice(Number(button.dataset.removeStep), 1);
+      checklistEditor();
+    };
     $("missionForm").oninput = (e) => {
+      if (e.target.dataset.stepLabel !== undefined) {
+        draft.checklist[Number(e.target.dataset.stepLabel)].label = e.target.value;
+        return;
+      }
+      if (e.target.id === "repeatDaily") {
+        draft.daily = e.target.checked;
+        return;
+      }
       if (e.target.name === "date") {
         draft.date = e.target.value;
         return;
@@ -734,8 +973,13 @@ function renderSheetContent() {
         t = parseTime($("time").value);
       if (d === null) return toast("Datum bitte als TT.MM.JJJJ eingeben.");
       if (t === null) return toast("Uhrzeit bitte als HH:MM eingeben.");
+      const windowEnd = parseTime($("windowEnd").value);
+      if (windowEnd === null || (windowEnd && (!t || windowEnd <= t))) {
+        return toast("Für das Zeitfenster Start und eine spätere Endzeit am selben Tag eingeben.");
+      }
       draft.date = d;
       draft.time = t;
+      draft.window_end = windowEnd;
       closePicker();
       saveDraft(e.currentTarget);
     };
@@ -745,9 +989,13 @@ function renderSheetContent() {
     const canPlay = role === "player" && q.recipient_id === account.id;
     const canEdit = role === "partner" && q.creator_id === account.id;
     const actions = canPlay
-      ? `<button class="primary" id="progress">${ico(q.status === "open" ? "play" : q.status === "active" ? "check" : "plus")} ${q.status === "open" ? "Mission annehmen" : q.status === "active" ? "Abschließen" : "Wieder öffnen"}</button>`
+      ? `<button class="primary" id="progress" ${q.status === "active" && q.checklist.some((step) => !step.checked) ? "disabled" : ""}>${ico(q.status === "open" ? "play" : q.status === "active" ? "check" : "plus")} ${q.status === "open" ? "Mission annehmen" : q.status === "active" ? "Abschließen" : "Wieder öffnen"}</button>`
       : canEdit ? `<button class="primary" id="editMission">${ico("list")} Bearbeiten</button><button class="secondary" id="deleteMission">Löschen</button>` : "";
-    s.innerHTML = `<div class="handle"></div><div class="missionline"><div class="missionico">${ico(placeIcon(q.cat))}</div><div class="copy"><div class="reward">${status(q).toUpperCase()} · ${E(cats[displayCategory(q.cat)] || "Mission")}</div><h2>${E(q.title)}</h2></div><button class="x" id="closeSheet" aria-label="Schließen">${ico("close")}</button></div><p class="sub">${ico("pin")} ${E(q.address || "Kartenpunkt")}${fmt(q) ? " · " + E(fmt(q)) : ""}</p>${q.description ? `<p class="sub">${E(q.description)}</p>` : ""}<div class="actions">${actions}<button class="secondary" id="route">${ico("nav")} Route</button></div>`;
+    s.innerHTML = `<div class="handle"></div><div class="missionline"><div class="missionico">${ico(placeIcon(q.cat))}</div><div class="copy"><div class="reward">${status(q).toUpperCase()} · ${E(cats[displayCategory(q.cat)] || "Mission")}</div><h2>${E(q.title)}</h2></div><button class="x" id="closeSheet" aria-label="Schließen">${ico("close")}</button></div><p class="sub">${ico("pin")} ${E(q.address || "Kartenpunkt")}${fmt(q) ? " · " + E(fmt(q)) : ""}</p>${q.description ? `<p class="sub">${E(q.description)}</p>` : ""}${q.daily_root ? '<span class="daily-badge">Tagesauftrag</span>' : ""}
+    ${missionWindow(q)}${routePreviewLabel(q)}${missionChecklist(q, canPlay)}
+    <div class="actions">${actions}<button class="secondary" id="neonToggle">${ico("nav")} ${neonRoute?.id === q.id ? "Linie aus" : "Neonroute"}</button>
+    <button class="secondary" id="route">Navigation</button>
+    ${canEdit && q.daily_enabled ? '<button class="secondary" id="stopDaily">Serie stoppen</button>' : ""}</div>`;
     $("closeSheet").onclick = () => {
       selection = null;
       renderSheet();
@@ -755,11 +1003,21 @@ function renderSheetContent() {
     };
     if ($("progress"))
       $("progress").onclick = () => progressMission(q, $("progress"));
-    if ($("route")) $("route").onclick = () => openRoute(q);
+    $("neonToggle").onclick = () => toggleNeonRoute(q);
+    $("route").onclick = () => openRoute(q);
+    if ($("stopDaily")) $("stopDaily").onclick = () => {
+      confirmMissionAction("Tagesaufträge stoppen", "Bestehende Aufträge bleiben erhalten.",
+        "Serie stoppen", () => { if ($("stopDaily")) stopMissionSeries(q, $("stopDaily")); });
+    };
+    s.querySelectorAll("[data-mission-step]").forEach((button) => {
+      button.onclick = () => checkMissionStep(q, button);
+    });
     if ($("editMission")) $("editMission").onclick = () => editMission(q);
     if ($("deleteMission"))
       $("deleteMission").onclick = () => {
-        if (confirm("Mission löschen?")) deleteMission(q, $("deleteMission"));
+        confirmMissionAction("Mission löschen", q.daily_root === q.id && q.daily_enabled
+          ? "Diese Mission wird gelöscht und die Serie endet." : "Die ausgewählte Mission wird gelöscht.",
+          "Mission löschen", () => { if ($("deleteMission")) deleteMission(q, $("deleteMission")); });
       };
     return;
   }
@@ -791,49 +1049,62 @@ function renderPage() {
     return;
   }
   if (tab === "list") {
-    let size = Math.max(1, Math.floor((p.clientHeight - 105) / 87)),
-      pages = Math.max(1, Math.ceil(quests.length / size));
+    const visible = quests.filter((mission) => !settings.hideDaily || !mission.daily_root);
+    const ordered = [...visible.filter((mission) => mission.status === "active"),
+      ...visible.filter((mission) => mission.status !== "active")];
+    const size = Math.max(1, Math.floor((p.clientHeight - 165) / 88));
+    const pages = Math.max(1, Math.ceil(ordered.length / size));
     listPage = Math.min(listPage, pages - 1);
-    p.innerHTML = `<h2>Missionen</h2>${
-      quests.length
-        ? quests
-            .slice(listPage * size, (listPage + 1) * size)
-            .map(
-              (q) => {
-                const state = q.status;
-                const badge = state === "done" ? "Erledigt" : state === "active" ? "Angenommen" : "Offen";
-                const forPlayer = q.recipient_name ? `Für ${E(q.recipient_name)}` : "";
-                return `<button class="item mission-card mission-${state}" data-q="${E(q.id)}">
-                  <span class="missionico">${ico(placeIcon(q.cat))}</span>
-                  <span class="mission-copy"><strong>${E(q.title)}</strong>
-                  <small>${ico("pin")} ${E(q.address || "Ort auf der Karte")}</small>
-                  ${forPlayer ? `<small>${forPlayer}</small>` : ""}</span>
-                  <span class="mission-badge">${ico(state === "done" ? "check" : state === "active" ? "play" : "list")}${badge}</span>
-                </button>`;
-              },
-            )
-            .join("")
-        : '<p class="note">Keine Missionen.</p>'
-    }${pages > 1 ? pager(listPage, pages, "list") : ""}`;
-    p.querySelectorAll("[data-step]").forEach(
-      (b) =>
-        (b.onclick = () => {
-          listPage += Number(b.dataset.step);
-          renderPage();
-        }),
-    );
-    p.querySelectorAll("[data-q]").forEach(
-      (b) =>
-        (b.onclick = () => {
-          selection = b.dataset.q;
-          draft = null;
-          focusPlace = null;
-          let q = quests.find((x) => x.id === selection);
-          tab = "map";
-          render();
-          requestAnimationFrame(() => setView(q.lat, q.lng, 16));
-        }),
-    );
+    const items = ordered.slice(listPage * size, (listPage + 1) * size);
+    let previousGroup;
+    const cards = items.map((mission) => {
+      const group = mission.status === "active" ? "Aktive Aufträge" : "Weitere Aufträge";
+      const heading = previousGroup === group ? "" : `<h3 class="mission-group">${group}</h3>`;
+      previousGroup = group;
+      const badge = mission.status === "done" ? "Erledigt" : mission.status === "active" ? "Angenommen" : "Offen";
+      const done = mission.checklist.filter((step) => step.checked).length;
+      const metadata = [
+        mission.recipient_name ? "Für " + E(mission.recipient_name) : "",
+        mission.daily_root ? "Tagesauftrag · " + E(dateDisplay(mission.daily_day)) : "",
+        mission.checklist.length ? `${ico("list")} ${done}/${mission.checklist.length}` : "",
+      ].filter(Boolean).join(" · ");
+      return `${heading}<button class="item mission-card mission-${mission.status}" data-q="${E(mission.id)}">
+        <span class="missionico">${ico(placeIcon(mission.cat))}</span>
+        <span class="mission-copy"><strong>${E(mission.title)}</strong>
+        <small>${ico("pin")} ${E(mission.address || "Ort auf der Karte")}</small>
+        ${metadata ? `<small>${metadata}</small>` : ""}${missionWindow(mission)}</span>
+        <span class="mission-badge">${ico(mission.status === "done" ? "check" : mission.status === "active" ? "play" : "list")}${badge}</span>
+      </button>`;
+    }).join("");
+    p.innerHTML = `<div class="inbox-head"><h2>Missionen</h2>
+      <button type="button" class="filter-chip" id="dailyFilter" aria-pressed="${Boolean(settings.hideDaily)}">${ico("filter")} Tagesaufträge ${settings.hideDaily ? "einblenden" : "ausblenden"}</button></div>
+      ${cards || '<p class="note">Keine Missionen in dieser Ansicht.</p>'}
+      ${pages > 1 ? pager(listPage, pages, "list") : ""}`;
+    $("dailyFilter").onclick = () => {
+      settings.hideDaily = !settings.hideDaily;
+      store("settings", settings);
+      listPage = 0;
+      renderPage();
+    };
+    p.querySelectorAll("[data-step]").forEach((button) => {
+      button.onclick = () => {
+        listPage += Number(button.dataset.step);
+        renderPage();
+      };
+    });
+    p.querySelectorAll("[data-q]").forEach((button) => {
+      button.onclick = () => {
+        const mission = quests.find((item) => item.id === button.dataset.q);
+        selection = mission.id;
+        draft = null;
+        focusPlace = null;
+        tab = "map";
+        render();
+        requestAnimationFrame(() => setView(mission.lat, mission.lng, 16));
+      };
+    });
+    paginatePanel(p);
+    refreshWindows();
     return;
   }
   renderSettings(p);
@@ -873,6 +1144,7 @@ function render() {
         }),
     );
   if (isMap) {
+    applyMapAppearance();
     renderSheet();
     requestAnimationFrame(() => {
       drawTiles();
@@ -1742,6 +2014,9 @@ function saveDraft(form) {
           updatedAt: updated_at,
           requestId: current.requestId,
           recipientId: current.recipientId,
+          daily: Boolean(current.daily),
+          windowEnd: current.window_end || "",
+          checklist: current.checklist.filter((step) => step.label.trim()),
         },
       });
       applyMission(data.mission);
@@ -1764,6 +2039,7 @@ function progressMission(mission, button) {
       body: { status: next, updatedAt: mission.updated_at },
     });
     applyMission(data.mission);
+    if (next === "done" && neonRoute?.id === mission.id) clearNeonRoute();
     toast(
       {
         done: "Mission erfüllt",
@@ -1795,6 +2071,7 @@ const inboxTypes = {
   accepted: { label: "Angenommen", icon: "play" },
   completed: { label: "Abgeschlossen", icon: "check" },
   reopened: { label: "Wieder offen", icon: "list" },
+  step_checked: { label: "Punkt erledigt", icon: "check" },
 };
 
 function renderBell() {
@@ -1863,7 +2140,7 @@ function renderInbox(page) {
     return `<${tag} class="inbox-event event-${item.kind} ${item.read_at ? "" : "event-unread"}"
       ${canOpen ? `data-inbox-mission="${E(item.mission_id)}"` : ""}>
       <span class="event-icon">${ico(kind.icon)}</span>
-      <span class="event-copy"><strong>${E(item.mission_title)}</strong><small>${E(item.actor_name)} · ${kind.label}</small>
+      <span class="event-copy"><strong>${E(item.mission_title)}</strong><small>${E(item.actor_name)} · ${kind.label}${item.detail ? " · " + E(item.detail) : ""}</small>
       <time datetime="${E(item.created_at)}">${E(format.format(new Date(item.created_at)))}</time></span>
     </${tag}>`;
   }).join("");
@@ -1990,6 +2267,9 @@ function renderSettings(page) {
     <input id="showAddress" type="checkbox" ${settings.showAddress ? "checked" : ""}></div>
     <div class="setting"><label for="showPOIs">Kartenorte anzeigen</label>
     <input id="showPOIs" type="checkbox" ${showPOIs ? "checked" : ""}></div>
+    <div class="setting"><label for="mapAppearance">Kartenstil</label><select id="mapAppearance">
+    <option value="classic">Klassisch hell</option><option value="color">Farbig · 2D</option><option value="night">Nacht · 2D</option></select></div>
+    <div class="setting"><label for="showCompleted">Erledigte Ziele auf der Karte</label><input type="checkbox" id="showCompleted" ${settings.showCompleted ? "checked" : ""}></div>
     <div class="setting"><label for="providerChoice">Navigation</label><select id="providerChoice">
     <option value="auto">Automatisch</option><option value="apple">Apple Maps</option>
     <option value="google">Google Maps</option></select></div>
@@ -2037,6 +2317,16 @@ function renderSettings(page) {
   $("showPOIs").onchange = (e) => {
     showPOIs = e.target.checked;
     store("showPOIs", showPOIs);
+  };
+  const appearance = $("mapAppearance");
+  appearance.value = settings.mapAppearance || "classic";
+  appearance.onchange = () => {
+    settings.mapAppearance = appearance.value;
+    store("settings", settings);
+  };
+  $("showCompleted").onchange = (event) => {
+    settings.showCompleted = event.target.checked;
+    store("settings", settings);
   };
   const nav = $("providerChoice");
   nav.value = settings.routeProvider || "auto";
@@ -2161,6 +2451,7 @@ function showAuth(mode, message = "") {
 }
 
 function leaveApp() {
+  clearNeonRoute();
   account = null;
   quests = [];
   members = [];

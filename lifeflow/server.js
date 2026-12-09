@@ -7,8 +7,8 @@ import { readFileSync } from 'node:fs';
 import { config } from './settings.js';
 import { authLimit, changePassword, changeRole, createSession, hasUsers, HttpError, invite, login, logout,
   publicUser, rateLimit, redeem, renewSession, sessionUser, setup, teamMembers } from './auth.js';
-import { createMission, listMissions, removeMission, updateMission } from './missions.js';
-import { geocode, visiblePlaces } from './providers.js';
+import { createMission, generateDailyMissions, listMissions, removeMission, setMissionStep, stopDailyMission, updateMission } from './missions.js';
+import { approximateRoute, geocode, visiblePlaces } from './providers.js';
 import { notificationPage, readNotifications, unreadCount } from './notifications.js';
 import { getPushKey, hasDevice, removeDevice, saveDevice, startPushDelivery } from './push.js';
 
@@ -69,7 +69,7 @@ async function api(req, res, path, search, secure, ingress) {
     return json(res, {
       user: publicUser(user), setupRequired: !hasUsers(), version, timezone: config.timezone,
       ingress, cookieSecure: secure,
-      mapStyle: config.mapStyle, fallbackStyle: config.fallbackStyle, overpassEnabled: Boolean(config.overpass),
+      mapStyle: config.mapStyle, fallbackStyle: config.fallbackStyle, nightStyle: config.nightStyle, overpassEnabled: Boolean(config.overpass),
     });
   }
   if (method === 'POST' && ['/setup', '/login', '/redeem'].includes(path)) {
@@ -97,9 +97,18 @@ async function api(req, res, path, search, secure, ingress) {
     res.setHeader('Set-Cookie', createSession(user, secure, ingress));
     return json(res, {});
   }
-  if (path === '/missions' && method === 'GET') return json(res, {
-    missions: listMissions(user), user: publicUser(user), members: teamMembers(user), unread: unreadCount(user),
-  });
+  if (path === '/missions' && method === 'GET') {
+    generateDailyMissions();
+    return json(res, {missions: listMissions(user), user: publicUser(user), members: teamMembers(user), unread: unreadCount(user)});
+  }
+  if (path === '/route' && method === 'POST') {
+    rateLimit('route:' + user.id, 12, 60_000);
+    return json(res, await approximateRoute(await body(req)));
+  }
+  const step = path.match(/^\/missions\/([0-9a-f-]{36})\/steps\/([0-9a-f-]{36})$/);
+  if (step && method === 'PATCH') return json(res, {mission: setMissionStep(user, step[1], step[2], await body(req))});
+  const daily = path.match(/^\/missions\/([0-9a-f-]{36})\/daily$/);
+  if (daily && method === 'DELETE') return json(res, {mission: stopDailyMission(user, daily[1])});
   if (path === '/notifications' && method === 'GET') return json(res, notificationPage(user, search));
   if (path === '/notifications/read' && method === 'POST') {
     return json(res, readNotifications(user, (await body(req)).through));
@@ -213,3 +222,9 @@ if (config.standalone) {
 }
 
 startPushDelivery();
+
+generateDailyMissions();
+setInterval(() => {
+  try { generateDailyMissions(); }
+  catch (error) { log('error', 'Tagesaufträge konnten nicht erzeugt werden. ' + error.name); }
+}, 30_000).unref();

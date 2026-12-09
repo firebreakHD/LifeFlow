@@ -14,6 +14,14 @@ test('API: Konten, Kategorien, Rollen, Synchronisation, Anbieter und Neustart', 
   let providersCalled = 0;
   let providerFailure = false;
   const provider = createServer((req, res) => {
+    if (req.url.startsWith('/route/v1/driving/')) {
+      res.setHeader('content-type', 'application/json');
+      assert.match(req.url, /15.60000,48.20000;15.62000,48.21000/);
+      res.end(JSON.stringify({code: 'Ok', routes: [
+        {distance: 1620, geometry: {coordinates: [[15.60, 48.20], [15.61, 48.20], [15.62, 48.21]]}},
+      ]}));
+      return;
+    }
     providersCalled++;
     if (providerFailure) {
       res.writeHead(429).end();
@@ -55,7 +63,7 @@ test('API: Konten, Kategorien, Rollen, Synchronisation, Anbieter und Neustart', 
     const {writeFile} = await import('node:fs/promises');
     await writeFile(join(dir, 'options.json'), JSON.stringify({
       standalone: true, setup_code: 'test-setup-code-123456', public_url: 'https://test.invalid/ha/flows/',
-      geocoder: providerURL, overpass: providerURL + '/interpreter',
+      geocoder: providerURL, overpass: providerURL + '/interpreter', route_service: providerURL,
     }));
     processHandle = spawn(process.execPath, ['server.js'], {
       env: {...process.env, LIFEFLOW_DATA: dir, LIFEFLOW_OPTIONS: join(dir, 'options.json'),
@@ -187,6 +195,49 @@ test('API: Konten, Kategorien, Rollen, Synchronisation, Anbieter und Neustart', 
   await start();
   assert.equal((await fetchAPI('missions', {cookie: player.cookie})).data.missions[0].status, 'done');
   assert.equal((await fetchAPI('notifications', {cookie: partner.cookie})).data.items.length, 2);
+  const route = await fetchAPI('route', {cookie: player.cookie, body: {
+    from: {lat: 48.20, lng: 15.60}, to: {lat: 48.21, lng: 15.62},
+  }});
+  assert.equal(route.status, 200);
+  assert.equal(route.data.meters, 1620);
+  assert.equal(route.data.points.length, 3);
+
+  const recurrence = {...payload, requestId: '0123456789daily00000000', title: 'Täglicher Einkauf',
+    daily: true, date: '2024-01-02', time: '08:00', windowEnd: '10:00',
+    checklist: [{label: 'Milch besorgen'}, {label: 'Brot besorgen'}]};
+  const dailyRootResult = await fetchAPI('missions', {body: recurrence, cookie: partner.cookie});
+  assert.equal(dailyRootResult.status, 201);
+  const dailyRoot = dailyRootResult.data.mission;
+  assert.equal(dailyRoot.daily_enabled, true);
+  assert.equal(dailyRoot.window_start_at, '2024-01-02T07:00:00.000Z');
+  assert.equal(dailyRoot.window_end_at, '2024-01-02T09:00:00.000Z');
+
+  const missions = async (cookie) => (await fetchAPI('missions', {cookie})).data.missions;
+  const nowDaily = (await missions(player.cookie)).find(item => item.daily_root === dailyRoot.id && item.id !== dailyRoot.id);
+  assert.ok(nowDaily);
+  assert.equal(nowDaily.date, new Intl.DateTimeFormat('sv-SE', {timeZone: 'Europe/Vienna', year: 'numeric', month: '2-digit', day: '2-digit'}).format(new Date()));
+  assert.deepEqual(nowDaily.checklist.map(item => item.checked), [0, 0]);
+  assert.equal((await missions(player.cookie)).filter(item => item.daily_root === dailyRoot.id).length, 2);
+
+  const dailyPath = 'missions/' + nowDaily.id;
+  const acceptDaily = await fetchAPI(dailyPath, {method: 'PATCH', cookie: player.cookie,
+    body: {status: 'active', updatedAt: nowDaily.updated_at}});
+  const path = dailyPath + '/steps/' + nowDaily.checklist[0].id;
+  const step = {method: 'PATCH', cookie: player.cookie, body: {checked: true, updatedAt: acceptDaily.data.mission.updated_at}};
+  assert.equal((await fetchAPI(path, {...step, cookie: outsider.cookie})).status, 404);
+  assert.equal((await fetchAPI(path, {...step, cookie: partner.cookie})).status, 403);
+  const checked = await fetchAPI(path, step);
+  assert.equal(checked.status, 200);
+  assert.equal(checked.data.mission.checklist[0].checked, 1);
+  assert.equal((await fetchAPI(path, step)).status, 200);
+  assert.equal((await fetchAPI(dailyPath, {method: 'PATCH', cookie: player.cookie,
+    body: {status: 'done', updatedAt: checked.data.mission.updated_at}})).status, 409);
+  const logged = (await fetchAPI('notifications', {cookie: partner.cookie})).data.items;
+  assert.equal(logged.filter(event => event.kind === 'step_checked' && event.detail === 'Milch besorgen').length, 1);
+  assert.deepEqual((await missions(partner.cookie)).find(item => item.id === dailyRoot.id).checklist.map(item => item.checked), [0, 0]);
+  assert.equal((await fetchAPI(dailyPath, {method: 'DELETE', cookie: partner.cookie})).status, 200);
+  assert.equal((await missions(player.cookie)).filter(item => item.daily_root === dailyRoot.id).length, 1);
+  assert.equal((await fetchAPI('missions/' + dailyRoot.id + '/daily', {method: 'DELETE', cookie: partner.cookie})).data.mission.daily_enabled, false);
   const changed = await fetchAPI('password', {cookie: player.cookie, body: {currentPassword: password, password: password + '!'}});
   assert.equal(changed.status, 200);
   assert.equal((await fetchAPI('missions', {cookie: player.cookie})).status, 401);

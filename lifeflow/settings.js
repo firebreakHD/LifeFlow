@@ -33,6 +33,8 @@ export const config = {
   setupCode: options.setup_code || process.env.LIFEFLOW_SETUP_CODE || '',
   mapStyle: options.map_style || 'https://tiles.openfreemap.org/styles/positron',
   fallbackStyle: options.fallback_style || 'https://tiles.openfreemap.org/styles/liberty',
+  nightStyle: 'https://tiles.openfreemap.org/styles/dark',
+  routeService: options.route_service || process.env.LIFEFLOW_ROUTE_SERVICE || 'https://routing.openstreetmap.de/routed-car',
   geocoder: options.geocoder || 'https://photon.komoot.io',
   overpass: options.overpass || process.env.LIFEFLOW_OVERPASS || '',
   timezone,

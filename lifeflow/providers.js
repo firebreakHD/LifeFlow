@@ -13,6 +13,7 @@ function providerURL(value) {
 
 providerURL(config.mapStyle);
 providerURL(config.fallbackStyle);
+const router = providerURL(config.routeService);
 const photon = providerURL(config.geocoder);
 const overpass = config.overpass ? providerURL(config.overpass) : null;
 
@@ -58,12 +59,12 @@ async function cached(service, key, interval, operation) {
   return running;
 }
 
-async function remoteJSON(url, options = {}) {
+async function remoteJSON(url, {timeoutMs = 16_000, ...options} = {}) {
   try {
     const response = await fetch(url, {
       ...options,
       redirect: 'error',
-      signal: AbortSignal.timeout(16_000),
+      signal: AbortSignal.timeout(timeoutMs),
       headers: {'User-Agent': 'LifeFlow/' + version, 'Accept': 'application/json', ...options.headers},
     });
     if (response.status === 429) throw new HttpError(429, 'Der Ortsdienst meldet zu viele Anfragen.');
@@ -164,5 +165,27 @@ export function visiblePlaces(params) {
       places.push({id: item.type + item.id, name, cat, lat, lng});
     }
     return places;
+  });
+}
+
+
+export function approximateRoute(input) {
+  const {from, to} = input;
+  if (!coordinates(from?.lat, from?.lng) || !coordinates(to?.lat, to?.lng)) {
+    throw new HttpError(400, 'Start oder Ziel ist ungültig.');
+  }
+  const points = [from, to].map(point => [point.lng.toFixed(5), point.lat.toFixed(5)].join(',')).join(';');
+  const url = new URL(router.href.replace(/\/$/, '') + '/route/v1/driving/' + points);
+  url.search = new URLSearchParams({overview: 'simplified', geometries: 'geojson', steps: 'false'});
+  return cached('route', points, 1250, async () => {
+    const data = await remoteJSON(url, {timeoutMs: 6500});
+    const route = data.routes?.[0];
+    const path = route?.geometry?.coordinates;
+    if (data.code !== 'Ok' || !Number.isFinite(route?.distance) || route.distance < 0 ||
+        !Array.isArray(path) || path.length < 2 || path.length > 10_000 ||
+        !path.every(point => Array.isArray(point) && coordinates(point[1], point[0]))) {
+      throw new HttpError(502, 'Keine Straßenroute verfügbar.');
+    }
+    return {meters: route.distance, points: path};
   });
 }

@@ -9,6 +9,7 @@ const pushText = {
   accepted: 'Ein Spieler hat eine Mission angenommen.',
   completed: 'Ein Spieler hat eine Mission abgeschlossen.',
   reopened: 'Ein Spieler hat eine Mission wieder geöffnet.',
+  step_checked: 'Ein Spieler hat einen Checklistenpunkt erledigt.',
 };
 
 let identity;

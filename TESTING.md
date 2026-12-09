@@ -1,5 +1,12 @@
 # LifeFlow prüfen
 
+## Routen und Tagesaufträge in 0.4.0
+
+- API: Tagesaufträge je Datum eindeutig, gelöschter Tag bleibt gelöscht, Serien lassen sich stoppen, Checklisten starten neu und wiederholte Übermittlung erzeugt keine doppelte Meldung. Getestet mit der Home-Assistant-Zeitzone.
+- Chromium mit zwei Konten, mobiler Spieleransicht und eingebundener echter Vektorkarte: Tagesauftrag anlegen, filtern, annehmen, Punkte abhaken, Meldungen anzeigen, abschließen und grüne Marker aktivieren. Auch Countdown, Goldkontur, Kartenstilwechsel und die Neonroute mit nachgestellten Routen- und Fehlerantworten geprüft.
+- Der konfigurierte OSRM-Dienst lieferte über die LifeFlow-API eine echte Straßenroute von rund 1,23 km in St. Pölten.
+- Bestehende Meldungen und Push-Warteschlange aus Datenbankschema 3 blieben beim Update erhalten. amd64-Docker-Build und Ingress-Healthcheck waren erfolgreich.
+
 ## Anmeldung und Missionsmeldungen in 0.3.0
 
 - Chromium mit nachgestelltem Home-Assistant-Ingress im eingebetteten Fenster. Geprüft wurden erfolgreiche Anmeldung, fehlendes Sitzungscookie, vorübergehender HTTP 401 von Home Assistant und abgelaufene LifeFlow-Sitzung ohne Neuladeschleife.
