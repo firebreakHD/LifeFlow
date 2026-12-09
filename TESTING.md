@@ -1,5 +1,12 @@
 # LifeFlow prüfen
 
+## Team, Karte und HTTPS ab 0.2.0
+
+- Chromium: echter Ort Kilb im Kartenkopf, Filter ein und aus, Klick auf ein POI-Symbol, Mission zwischen zwei Sitzungen, sichtbarer Rollenwechsel, Anmeldung nach Reload und Navigation am unteren Rand.
+- API: mehrere parallele Einladungen, Empfängerprüfung, Rollenwechsel ohne Datenverlust und getrennte Aufträge.
+- Upgrade: alte SQLite-Datei aus 0.1.1 mit Konten, Mission und Sitzung gestartet. Empfänger und Administrator wurden aus den früheren Rollen übernommen.
+- amd64-Docker: separates HTTPS über Testzertifikat und Schlüssel aus `/ssl` mit URL-Präfix und Secure-Cookie. Home-Assistant-Ingress beantwortete gleichzeitig HTTP auf Port 8099.
+
 ## Startkorrektur 0.1.1
 
 Der Build von 0.1.0 mit `--build-arg BUILD_FROM=alpine:3.23` reproduzierte `node: not found` und Exit-Code 127. Mit demselben Build-Argument startete 0.1.1 auf amd64 mit einer eingebundenen `/data/options.json`. Health-Endpoint, Weboberfläche und Hauptkonto-Setup waren am Ingress-Port 8099 erreichbar. Alle vier automatisierten Tests liefen erfolgreich. Die Prüfung erfolgte im Docker-Testcontainer.

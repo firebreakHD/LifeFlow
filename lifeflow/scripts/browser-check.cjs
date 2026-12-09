@@ -31,12 +31,11 @@ const { chromium } = require("playwright");
     await player.locator("#authForm button").click();
     await player.getByRole("button", { name: "Einstellungen" }).click();
     await player.locator("#invite").click();
-    await player.getByText(/Einladungscode \(einmalig/).waitFor();
-    const message = (
-      await player.locator("#accountMessage").textContent()
-    ).trim();
-    const code = message.split("\n").at(-1);
-    assert.equal(code.length, 43, message);
+    await player.locator("#invitePanel").waitFor();
+    const code = await player.locator("#inviteCode").inputValue();
+    assert.equal(code.length, 43);
+    await player.locator("#invite").click();
+    await player.waitForFunction((previous) => document.querySelector("#inviteCode")?.value !== previous, code);
 
     await partner.goto(root);
     await partner.locator("#authSwitch").click();
@@ -114,6 +113,38 @@ const { chromium } = require("playwright");
     await partner
       .getByText(/abgeschlossen · schule/i)
       .waitFor({ timeout: 15000 });
+    await player.getByRole("button", {name: "Einstellungen"}).click();
+    await player.locator('[data-role="partner"]').click();
+    await player.locator('[data-role="partner"][aria-pressed="true"]').waitFor();
+    assert.equal(await player.locator("#invite").isVisible(), true);
+    await player.reload();
+    await player.getByRole("button", { name: "Missionen", exact: true }).click();
+    await player.getByRole("button", { name: /Billa Einkauf/ }).waitFor();
+    await player.getByRole("button", { name: "Karte", exact: true }).click();
+
+    await player.locator("#searchToggle").click();
+    await player.locator("#searchInput").fill("Kilb Niederösterreich");
+    await player.locator("[data-result]").filter({hasText: /Kilb/}).first().click({timeout: 22000});
+    await player.locator("#mapstate").filter({hasText: /^Kilb$/}).waitFor({timeout: 22000});
+    await player.locator("#filterToggle").click();
+    await player.locator("#filterClear").click();
+    await player.waitForFunction(() => document.querySelectorAll(".map-pin.poi").length === 0);
+    await player.locator("#filterAll").click();
+    await player.locator("#filterToggle").click();
+    await player.waitForFunction(() => document.querySelectorAll(".map-pin.poi").length > 0);
+    const marker = await player.evaluate(() => {
+      for (const pin of document.querySelectorAll(".map-pin.poi")) {
+        const {x, y, width, height} = pin.getBoundingClientRect();
+        const cx = x + width / 2, cy = y + height / 2;
+        if (document.elementFromPoint(cx, cy) === pin) return {cx, cy, title: pin.title};
+      }
+    });
+    assert.ok(marker, "Mindestens ein Kartenort liegt über der Kartenfläche");
+    await player.mouse.click(marker.cx, marker.cy);
+    assert.equal(await player.locator("#sheet h2").textContent(), marker.title);
+    const bottom = await player.locator("#nav").boundingBox();
+    assert.ok(bottom && Math.abs(bottom.y + bottom.height - 844) <= 1, JSON.stringify(bottom));
+    console.log("Rollenwechsel, Anmeldung nach Reload, Ortsname Kilb, Filter, sichtbare anklickbare Kartenmarker und Navigation am unteren Rand erfolgreich.");
     assert.deepEqual(errors, []);
     console.log(
       "Zwei Browser-Sitzungen, echte Photon-Ortssuche, Symbolübergabe, 6 Viewports, XSS-Darstellung und Live-Synchronisierung erfolgreich.",

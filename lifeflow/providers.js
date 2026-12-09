@@ -103,7 +103,10 @@ function photonFeature(feature) {
   const parts = [p.name, [p.street, p.housenumber].filter(Boolean).join(' '),
     p.city || p.town || p.village || p.county, p.country];
   const name = [...new Set(parts.filter(part => typeof part === 'string' && part.length))].join(', ').slice(0, 512);
+  const settlement = p.city || p.town || p.village || p.municipality ||
+    (p.osm_key === 'place' && ['city', 'town', 'village', 'hamlet'].includes(p.osm_value) ? p.name : '');
   return {
+    locality: typeof settlement === 'string' ? settlement.slice(0, 100) : '',
     id: 'search:' + lat + ':' + lng, name: name || 'Kartenpunkt', lat, lng,
     cat: categoryForPlace({[p.osm_key]: p.osm_value, name: p.name}),
   };

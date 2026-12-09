@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.2.0
+
+- Anklickbare Kartenorte über der Basiskarte, Ortsname an der Kartenmitte und neu gestaltete Kartenfilter.
+- Handy-Navigation am unteren Rand mit Platz für den Systembereich.
+- Mehrere Teammitglieder, selbst gewählte Rollen und Aufträge mit festem Empfänger.
+- Bestehende Konten und Missionen werden beim Update übernommen. Anmeldungen bleiben beim erneuten Öffnen verfügbar.
+- Optionaler direkter HTTPS-Zugang mit Zertifikat und Schlüssel aus `/ssl`.
+
 ## 0.1.1
 
 - Korrigiert den Containerstart bei Home-Assistant-Builds mit vorgegebenem Basisimage. Das LifeFlow-Image liefert Node.js und SQLite mit.

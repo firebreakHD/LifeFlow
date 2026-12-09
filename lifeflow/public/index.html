@@ -33,7 +33,7 @@
             <div id="vectorMap" aria-label="Interaktive Karte"></div>
             <div class="markers" id="markers"></div>
           </div>
-          <div class="mapstate" id="mapstate">LIFEFLOW · KARTE</div>
+          <div class="mapstate" id="mapstate" aria-live="polite"></div>
           <div class="map-tools">
             <button
               class="square"
@@ -44,6 +44,8 @@
               class="square"
               id="filterToggle"
               aria-label="Orte filtern"
+              aria-controls="filterbox"
+              aria-expanded="false"
             ></button
             ><button class="square" id="gps" aria-label="Mein Standort"></button
             ><button class="square" id="plus" aria-label="Vergrößern">+</button
@@ -82,11 +84,12 @@
         </div>
         <div class="results hidden" id="results"></div>
         <div class="filterbox hidden" id="filterbox">
-          <h3>Kartenpunkte anzeigen</h3>
-          <div class="filters" id="filters"></div>
-          <div class="note" style="margin-bottom: 0">
-            Orte werden automatisch im sichtbaren Kartenausschnitt geladen.
+          <div class="filter-head">
+            <h3>Kartenfilter</h3>
+            <button type="button" id="filterAll">Alle</button>
+            <button type="button" id="filterClear">Keine</button>
           </div>
+          <div class="filters" id="filters"></div>
         </div>
         <section id="sheet" class="sheet"></section>
         <section id="page" class="page hidden"></section>

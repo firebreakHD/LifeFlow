@@ -1,9 +1,12 @@
 import { createServer } from 'node:http';
+import { createServer as createSecureServer } from 'node:https';
+import { realpathSync } from 'node:fs';
+import { resolve, relative, isAbsolute, sep } from 'node:path';
 import { readFile } from 'node:fs/promises';
 import { readFileSync } from 'node:fs';
 import { config } from './settings.js';
-import { authLimit, changePassword, createSession, hasUsers, HttpError, invite, login, logout,
-  publicUser, rateLimit, redeem, sessionUser, setup } from './auth.js';
+import { authLimit, changePassword, changeRole, createSession, hasUsers, HttpError, invite, login, logout,
+  publicUser, rateLimit, redeem, renewSession, sessionUser, setup, teamMembers } from './auth.js';
 import { createMission, listMissions, removeMission, updateMission } from './missions.js';
 import { geocode, visiblePlaces } from './providers.js';
 
@@ -51,37 +54,46 @@ async function body(req) {
   }
 }
 
-async function api(req, res, path, search, secure) {
+async function api(req, res, path, search, secure, ingress) {
   const method = req.method;
   if (req.headers['x-lifeflow-request'] !== '1' || req.headers['sec-fetch-site'] === 'cross-site') {
     throw new HttpError(403, 'Anfrage vom Browser verworfen.');
   }
-  const user = sessionUser(req);
+  const user = sessionUser(req, ingress);
 
-  if (path === '/session' && method === 'GET') return json(res, {
-    user: publicUser(user), setupRequired: !hasUsers(), version, timezone: config.timezone,
-    mapStyle: config.mapStyle, fallbackStyle: config.fallbackStyle, overpassEnabled: Boolean(config.overpass),
-  });
+  if (path === '/session' && method === 'GET') {
+    const renewed = user && renewSession(req, secure, ingress);
+    if (renewed) res.setHeader('Set-Cookie', renewed);
+    return json(res, {
+      user: publicUser(user), setupRequired: !hasUsers(), version, timezone: config.timezone,
+      mapStyle: config.mapStyle, fallbackStyle: config.fallbackStyle, overpassEnabled: Boolean(config.overpass),
+    });
+  }
   if (method === 'POST' && ['/setup', '/login', '/redeem'].includes(path)) {
     const input = await body(req);
     authLimit(req, path, input.username);
     const authenticated = await ({'/setup': setup, '/login': login, '/redeem': redeem})[path](input);
-    res.setHeader('Set-Cookie', createSession(authenticated, secure));
+    res.setHeader('Set-Cookie', createSession(authenticated, secure, ingress));
     return json(res, {user: publicUser(authenticated)});
   }
   if (!user) throw new HttpError(401, 'Bitte melde dich erneut an.');
   if (path === '/logout' && method === 'POST') {
-    res.setHeader('Set-Cookie', logout(req, secure));
+    res.setHeader('Set-Cookie', logout(req, secure, ingress));
     return json(res, {});
   }
   if (path === '/invite' && method === 'POST') return json(res, {code: invite(user)});
+  if (path === '/role' && method === 'PATCH') {
+    changeRole(user, (await body(req)).role);
+    const updated = sessionUser(req, ingress);
+    return json(res, {user: publicUser(updated), members: teamMembers(updated)});
+  }
   if (path === '/password' && method === 'POST') {
     authLimit(req, path, user.username);
     await changePassword(user, await body(req));
-    res.setHeader('Set-Cookie', createSession(user, secure));
+    res.setHeader('Set-Cookie', createSession(user, secure, ingress));
     return json(res, {});
   }
-  if (path === '/missions' && method === 'GET') return json(res, {missions: listMissions(user)});
+  if (path === '/missions' && method === 'GET') return json(res, {missions: listMissions(user), user: publicUser(user), members: teamMembers(user)});
   if (path === '/missions' && method === 'POST') return json(res, {mission: createMission(user, await body(req))}, 201);
   const match = path.match(/^\/missions\/([0-9a-f-]{36})$/);
   if (match && method === 'PATCH') return json(res, {mission: updateMission(user, match[1], await body(req))});
@@ -109,7 +121,7 @@ async function handle(req, res, ingress) {
   const apiPrefix = '/api/v1';
   if (path === '/health' && req.method === 'GET') return json(res, {status: 'ok', version});
   if (path.startsWith(apiPrefix + '/')) {
-    return api(req, res, path.slice(apiPrefix.length), url.searchParams, ingress ? config.ingressSecureCookie : Boolean(config.publicBase));
+    return api(req, res, path.slice(apiPrefix.length), url.searchParams, ingress ? config.ingressSecureCookie : Boolean(config.publicBase || config.ssl), ingress);
   }
   const file = staticFiles.get(path);
   if (!file || !['GET', 'HEAD'].includes(req.method)) throw new HttpError(404, 'Nicht gefunden.');
@@ -121,8 +133,22 @@ async function handle(req, res, ingress) {
   res.end(req.method === 'HEAD' ? undefined : fileCache.get(path));
 }
 
+function readCertificate(filename) {
+  const root = realpathSync(config.sslDir);
+  if (isAbsolute(filename)) throw new Error('Zertifikatspfad relativ zu /ssl angeben.');
+  const path = realpathSync(resolve(root, filename));
+  const inside = relative(root, path);
+  if (!inside || inside === '..' || inside.startsWith('..' + sep) || isAbsolute(inside)) {
+    throw new Error('Zertifikate müssen im Verzeichnis /ssl liegen.');
+  }
+  return readFileSync(path);
+}
+
 function listen(port, host, ingress) {
-  const server = createServer({requestTimeout: 25_000, headersTimeout: 10_000},
+  const tls = !ingress && config.ssl;
+  const makeServer = tls ? createSecureServer : createServer;
+  const credentials = tls ? {cert: readCertificate(config.certfile), key: readCertificate(config.keyfile)} : {};
+  const server = makeServer({requestTimeout: 25_000, headersTimeout: 10_000, ...credentials},
     (req, res) => {
       res.setHeader('X-Content-Type-Options', 'nosniff');
       res.setHeader('Referrer-Policy', 'same-origin');
@@ -142,7 +168,7 @@ function listen(port, host, ingress) {
         else res.end();
       });
     });
-  server.listen(port, host, () => log('info', (ingress ? 'Ingress' : 'Weboberfläche') + ' lauscht auf Port ' + port));
+  server.listen(port, host, () => log('info', (ingress ? 'Ingress' : tls ? 'HTTPS-Weboberfläche' : 'HTTP-Weboberfläche') + ' lauscht auf Port ' + port));
   server.on('error', error => {
     log('error', 'Port ' + port + ': ' + (error.code || 'Serverstart fehlgeschlagen'));
     process.exit(1);
@@ -150,4 +176,11 @@ function listen(port, host, ingress) {
 }
 
 if (config.supervisor) listen(config.ingressPort, '0.0.0.0', true);
-if (config.standalone) listen(config.port, config.host, false);
+if (config.standalone) {
+  try {
+    listen(config.port, config.host, false);
+  } catch (error) {
+    log('error', 'Separater Zugang konnte nicht starten. Prüfe Zertifikatsdatei und Schlüssel in /ssl.');
+    if (!config.supervisor) process.exitCode = 1;
+  }
+}

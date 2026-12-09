@@ -82,12 +82,13 @@ export function hasUsers() {
   return Boolean(db.prepare('SELECT 1 FROM users LIMIT 1').get());
 }
 
-function createUser(household, username, passwordHash, role) {
+function createUser(household, username, passwordHash, role, isAdmin = false) {
   if (db.prepare('SELECT 1 FROM users WHERE username=?').get(username)) {
     throw new HttpError(409, 'Dieser Benutzername ist bereits vergeben.');
   }
-  const user = {id: randomUUID(), household_id: household, username, role};
-  db.prepare('INSERT INTO users VALUES (?, ?, ?, ?, ?)').run(user.id, household, username, passwordHash, role);
+  const user = {id: randomUUID(), household_id: household, username, role, is_admin: Number(isAdmin)};
+  db.prepare('INSERT INTO users (id, household_id, username, password_hash, role, is_admin) VALUES (?, ?, ?, ?, ?, ?)')
+    .run(user.id, household, username, passwordHash, role, user.is_admin);
   return user;
 }
 
@@ -104,7 +105,7 @@ export async function setup(input) {
     if (hasUsers()) throw new HttpError(409, 'LifeFlow ist bereits eingerichtet.');
     const household = randomUUID();
     db.prepare('INSERT INTO households VALUES (?)').run(household);
-    return createUser(household, username, hash, 'player');
+    return createUser(household, username, hash, 'player', true);
   });
 }
 
@@ -118,14 +119,24 @@ export async function login(input) {
 }
 
 export function invite(user) {
-  if (user.role !== 'player') throw new HttpError(403, 'Nur das Hauptkonto kann einen Partner einladen.');
-  if (db.prepare("SELECT 1 FROM users WHERE household_id=? AND role='partner'").get(user.household_id)) {
-    throw new HttpError(409, 'Dieses Hauptkonto ist bereits verknüpft.');
-  }
+  if (!user.is_admin) throw new HttpError(403, 'Nur das Hauptkonto kann weitere Konten einladen.');
+  rateLimit('invite:' + user.id, 12, 60_000);
   const code = token();
-  db.prepare('INSERT OR REPLACE INTO invites VALUES (?, ?, ?)')
-    .run(digest(code), user.household_id, Date.now() + inviteAge);
+  transaction(() => {
+    db.prepare('DELETE FROM invites WHERE expires_at<=?').run(Date.now());
+    db.prepare('INSERT INTO invites VALUES (?, ?, ?)').run(digest(code), user.household_id, Date.now() + inviteAge);
+  });
   return code;
+}
+
+export function changeRole(user, role) {
+  if (!['player', 'partner'].includes(role)) throw new HttpError(400, 'Wähle Spieler oder Partner.');
+  db.prepare('UPDATE users SET role=? WHERE id=?').run(role, user.id);
+}
+
+export function teamMembers(user) {
+  return db.prepare('SELECT id, username, role FROM users WHERE household_id=? ORDER BY username')
+    .all(user.household_id);
 }
 
 export async function redeem(input) {
@@ -145,38 +156,66 @@ export async function redeem(input) {
   });
 }
 
-export function sessionCookie(raw, secure, age) {
-  return 'lifeflow_session=' + raw + '; HttpOnly; SameSite=Strict; Max-Age=' + age + (secure ? '; Secure' : '');
+const installation = db.prepare('SELECT id FROM installation').get().id;
+const legacyCookie = 'lifeflow_session';
+
+function cookieName(ingress) {
+  return (ingress ? 'lifeflow_ha_' : 'lifeflow_web_') + installation;
 }
 
-export function createSession(user, secure) {
+function sessionCookie(raw, secure, ingress, age) {
+  const path = ingress ? '/' : config.basePath + '/';
+  return cookieName(ingress) + '=' + raw + '; HttpOnly; SameSite=Lax; Max-Age=' + age +
+    (secure ? '; Secure' : '') + '; Path=' + path;
+}
+
+export function createSession(user, secure, ingress) {
   const raw = token();
   const now = Date.now();
   db.prepare('DELETE FROM sessions WHERE expires_at<=?').run(now);
   db.prepare('INSERT INTO sessions VALUES (?, ?, ?)').run(digest(raw), user.id, now + sessionAge * 1000);
-  return sessionCookie(raw, secure, sessionAge);
+  return sessionCookie(raw, secure, ingress, sessionAge);
 }
 
-function sessionHash(req) {
-  const raw = req.headers.cookie?.match(/(?:^|;\s*)lifeflow_session=([\w-]{43})(?=;|$)/)?.[1];
-  return raw ? digest(raw) : '';
+function rawCookie(req, name) {
+  const part = req.headers.cookie?.split(';').map(value => value.trim()).find(value => value.startsWith(name + '='));
+  const raw = part?.slice(name.length + 1);
+  return /^[\w-]{43}$/.test(raw || '') ? raw : '';
 }
 
-export function sessionUser(req) {
+function sessionToken(req, ingress) {
+  return rawCookie(req, cookieName(ingress)) || rawCookie(req, legacyCookie);
+}
+
+export function sessionUser(req, ingress) {
+  const raw = sessionToken(req, ingress);
+  if (!raw) return;
   return db.prepare(`SELECT u.* FROM sessions AS s JOIN users AS u ON u.id=s.user_id
-    WHERE s.token_hash=? AND s.expires_at>?`).get(sessionHash(req), Date.now());
+    WHERE s.token_hash=? AND s.expires_at>?`).get(digest(raw), Date.now());
 }
 
-export function logout(req, secure) {
-  db.prepare('DELETE FROM sessions WHERE token_hash=?').run(sessionHash(req));
-  return sessionCookie('', secure, 0);
+export function renewSession(req, secure, ingress) {
+  const raw = sessionToken(req, ingress);
+  const now = Date.now();
+  const session = db.prepare('SELECT expires_at FROM sessions WHERE token_hash=?').get(digest(raw));
+  // Refresh only near expiration or when moving an existing session to the new cookie.
+  if (!session || (rawCookie(req, cookieName(ingress)) && session.expires_at - now > 7 * 86400_000)) return;
+  db.prepare('UPDATE sessions SET expires_at=? WHERE token_hash=?').run(now + sessionAge * 1000, digest(raw));
+  return sessionCookie(raw, secure, ingress, sessionAge);
+}
+
+export function logout(req, secure, ingress) {
+  const remove = db.prepare('DELETE FROM sessions WHERE token_hash=?');
+  for (const name of [cookieName(ingress), legacyCookie]) {
+    const raw = rawCookie(req, name);
+    if (raw) remove.run(digest(raw));
+  }
+  return [sessionCookie('', secure, ingress, 0), legacyCookie + '=; HttpOnly; Max-Age=0'];
 }
 
 export function publicUser(user) {
   if (!user) return null;
-  const linked = Boolean(db.prepare('SELECT 1 FROM users WHERE household_id=? AND role<>?')
-    .get(user.household_id, user.role));
-  return {username: user.username, role: user.role, linked};
+  return {id: user.id, username: user.username, role: user.role, admin: Boolean(user.is_admin)};
 }
 
 export async function changePassword(user, input) {

@@ -26,7 +26,7 @@ test('API: Konten, Kategorien, Rollen, Synchronisation, Anbieter und Neustart', 
         {type: 'node', id: 2, lat: 50, lon: 15.62, tags: {shop: 'supermarket', name: 'Billa'}},
       ]}));
     } else res.end(JSON.stringify({features: [
-      {geometry: {type: 'Point', coordinates: [15.62, 48.21]}, properties: {name: 'Spar Express'}},
+      {geometry: {type: 'Point', coordinates: [15.62, 48.21]}, properties: {name: 'Spar Express', city: 'Kilb', county: 'Bezirk Melk'}},
     ]}));
   }).listen(0, '127.0.0.1');
   await once(provider, 'listening');
@@ -94,7 +94,7 @@ test('API: Konten, Kategorien, Rollen, Synchronisation, Anbieter und Neustart', 
   assert.equal((await fetchAPI('setup', {body: setupBody, headers: {'x-lifeflow-request': ''}})).status, 403);
   const player = await fetchAPI('setup', {body: setupBody});
   assert.equal(player.status, 200);
-  assert.match(player.setCookie, /HttpOnly; SameSite=Strict; Max-Age=\d+; Secure/);
+  assert.match(player.setCookie, /HttpOnly; SameSite=Lax; Max-Age=\d+; Secure; Path=\/ha\/flows\//);
   assert.equal((await fetchAPI('setup', {body: setupBody})).status, 409);
   const stored = new DatabaseSync(join(dir, 'lifeflow.sqlite'));
   assert.match(stored.prepare('SELECT password_hash FROM users').get().password_hash, /^[a-f0-9]{32}:[a-f0-9]{128}$/);
@@ -104,12 +104,22 @@ test('API: Konten, Kategorien, Rollen, Synchronisation, Anbieter und Neustart', 
   assert.equal(partner.data.user.role, 'partner');
   assert.equal((await fetchAPI('redeem', {body: partnerBody})).status, 400);
 
+  const extraInvite = await fetchAPI('invite', {cookie: player.cookie, method: 'POST'});
+  const extraInviteB = await fetchAPI('invite', {cookie: player.cookie, method: 'POST'});
+  const robin = await fetchAPI('redeem', {body: {username: 'robin', password, inviteCode: extraInvite.data.code}});
+  const sam = await fetchAPI('redeem', {body: {username: 'sam', password, inviteCode: extraInviteB.data.code}});
+  assert.equal(robin.data.user.role, 'partner');
+  assert.equal(sam.data.user.role, 'partner');
+  assert.equal((await fetchAPI('invite', {cookie: sam.cookie, method: 'POST'})).status, 403);
   const payload = {
+    recipientId: player.data.user.id,
     requestId: '0123456789abcdef01234567', title: 'Billa', lat: 48.21, lng: 15.62,
     description: '<b>Milch</b>', date: '', time: '07:15',
   };
   assert.equal((await fetchAPI('missions', {body: payload, cookie: player.cookie})).status, 403);
   assert.equal((await fetchAPI('missions', {body: {...payload, date: '2026-02-29'}, cookie: partner.cookie})).status, 400);
+  assert.equal((await fetchAPI('missions', {body: {...payload, recipientId: partner.data.user.id}, cookie: partner.cookie})).status, 409);
+  assert.equal((await fetchAPI('missions', {body: {...payload, recipientId: robin.data.user.id}, cookie: partner.cookie})).status, 409);
   const created = await fetchAPI('missions', {body: payload, cookie: partner.cookie});
   assert.equal(created.status, 201);
   const mission = created.data.mission;
@@ -120,13 +130,21 @@ test('API: Konten, Kategorien, Rollen, Synchronisation, Anbieter und Neustart', 
 
   stored.prepare('INSERT INTO households VALUES (?)').run('separate');
   const hash = stored.prepare("SELECT password_hash FROM users WHERE username='player'").get().password_hash;
-  stored.prepare('INSERT INTO users VALUES (?, ?, ?, ?, ?)').run('separate-user', 'separate', 'outsider', hash, 'player');
+  stored.prepare('INSERT INTO users (id, household_id, username, password_hash, role) VALUES (?, ?, ?, ?, ?)').run('separate-user', 'separate', 'outsider', hash, 'player');
   stored.close();
   const outsider = await fetchAPI('login', {body: {username: 'outsider', password}});
   assert.equal((await fetchAPI('missions', {cookie: outsider.cookie})).data.missions.length, 0);
   assert.equal((await fetchAPI('missions/' + mission.id, {cookie: outsider.cookie, method: 'PATCH',
     body: {status: 'active', updatedAt: mission.updated_at}})).status, 404);
 
+  assert.equal((await fetchAPI('missions', {cookie: robin.cookie})).data.missions.length, 0);
+  assert.equal((await fetchAPI('missions/' + mission.id, {cookie: sam.cookie, method: 'PATCH',
+    body: {status: 'active', updatedAt: mission.updated_at}})).status, 404);
+  const switched = await fetchAPI('role', {cookie: player.cookie, method: 'PATCH', body: {role: 'partner'}});
+  assert.equal(switched.data.user.admin, true);
+  assert.equal((await fetchAPI('missions', {cookie: player.cookie})).data.missions[0].id, mission.id);
+  assert.equal((await fetchAPI('missions', {body: {...payload, requestId: '0123456789abcdef01234568'}, cookie: partner.cookie})).status, 409);
+  assert.equal((await fetchAPI('role', {cookie: player.cookie, method: 'PATCH', body: {role: 'player'}})).data.user.role, 'player');
   const active = await fetchAPI('missions/' + mission.id, {cookie: player.cookie, method: 'PATCH',
     body: {status: 'active', updatedAt: mission.updated_at}});
   const done = await fetchAPI('missions/' + mission.id, {cookie: player.cookie, method: 'PATCH',
@@ -137,7 +155,9 @@ test('API: Konten, Kategorien, Rollen, Synchronisation, Anbieter und Neustart', 
     body: {status: 'open', updatedAt: mission.updated_at}})).status, 409);
 
   const search = 'search?q=SPAR&lat=48.21&lon=15.62';
-  assert.equal((await fetchAPI(search, {cookie: partner.cookie})).data.places[0].cat, 'supermarket');
+  const found = (await fetchAPI(search, {cookie: partner.cookie})).data.places[0];
+  assert.equal(found.cat, 'supermarket');
+  assert.equal(found.locality, 'Kilb');
   const places = 'places?bbox=48.2,15.61,48.22,15.63';
   for (let i = 0; i < 2; i++) {
     assert.deepEqual((await fetchAPI(places, {cookie: partner.cookie})).data.places.map(place => place.cat), ['school']);

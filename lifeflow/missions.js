@@ -3,12 +3,14 @@ import { HttpError } from './auth.js';
 import { db, transaction } from './db.js';
 import { categoryLabels, missionCategory } from './public/categories.js';
 
-const fields = 'id, title, description, address, cat, place_category, lat, lng, date, time, status, created_at, updated_at';
+const fields = `id, title, description, address, cat, place_category, lat, lng, date, time, status,
+  created_at, updated_at, creator_id, recipient_id,
+  (SELECT username FROM users WHERE users.id=quests.recipient_id) AS recipient_name`;
 const transitions = {open: 'active', active: 'done', done: 'open'};
 
 export function listMissions(user) {
-  return db.prepare(`SELECT ${fields} FROM quests WHERE household_id=? ORDER BY created_at DESC, id`)
-    .all(user.household_id);
+  return db.prepare(`SELECT ${fields} FROM quests WHERE household_id=? AND (recipient_id=? OR creator_id=?)
+    ORDER BY created_at DESC, id`).all(user.household_id, user.id, user.id);
 }
 
 function text(value, field, max, required = false) {
@@ -48,13 +50,16 @@ export function createMission(user, input) {
     const existing = db.prepare(`SELECT ${fields} FROM quests WHERE creator_id=? AND request_key=?`)
       .get(user.id, requestId);
     if (existing) return existing;
+    const recipient = db.prepare("SELECT id FROM users WHERE household_id=? AND role='player' AND id<>? AND id=?")
+      .get(user.household_id, user.id, typeof input.recipientId === 'string' ? input.recipientId : '');
+    if (!recipient) throw new HttpError(409, 'Wähle ein anderes Konto, das als Spieler aktiv ist.');
     const id = randomUUID();
     const now = new Date().toISOString();
     db.prepare(`INSERT INTO quests
       (id, household_id, creator_id, title, description, address, cat, place_category, lat, lng, date, time,
-        status, created_at, updated_at, request_key)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'open', ?, ?, ?)`)
-      .run(id, user.household_id, user.id, ...mission, now, now, requestId);
+        status, created_at, updated_at, request_key, recipient_id)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'open', ?, ?, ?, ?)`)
+      .run(id, user.household_id, user.id, ...mission, now, now, requestId, recipient.id);
     return db.prepare(`SELECT ${fields} FROM quests WHERE id=?`).get(id);
   });
 }
@@ -62,14 +67,18 @@ export function createMission(user, input) {
 export function updateMission(user, id, input) {
   return transaction(() => {
     const current = db.prepare('SELECT * FROM quests WHERE id=? AND household_id=?').get(id, user.household_id);
-    if (!current) throw new HttpError(404, 'Mission wurde nicht gefunden.');
+    if (!current || (current.creator_id !== user.id && current.recipient_id !== user.id)) {
+      throw new HttpError(404, 'Mission wurde nicht gefunden.');
+    }
     if (current.updated_at !== input.updatedAt) throw new HttpError(409, 'Die Mission wurde zwischenzeitlich geändert.');
     const now = new Date(Math.max(Date.now(), Date.parse(current.updated_at) + 1)).toISOString();
-    if (user.role === 'player') {
+    if (user.role === 'player' && current.recipient_id === user.id) {
       if (transitions[current.status] !== input.status) throw new HttpError(409, 'Ungültiger Statuswechsel.');
       db.prepare('UPDATE quests SET status=?, updated_at=? WHERE id=?').run(input.status, now, id);
     } else {
-      if (current.creator_id !== user.id) throw new HttpError(403, 'Diese Mission gehört einem anderen Konto.');
+      if (user.role !== 'partner' || current.creator_id !== user.id) {
+        throw new HttpError(403, 'Für diese Aktion brauchst du die passende Rolle für diese Mission.');
+      }
       db.prepare(`UPDATE quests SET title=?, description=?, address=?, cat=?, place_category=?, lat=?, lng=?, date=?, time=?,
         updated_at=? WHERE id=?`).run(...values(input), now, id);
     }

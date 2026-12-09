@@ -166,7 +166,10 @@ header {
   cursor: grabbing;
 }
 .markers {
+  position: absolute;
+  inset: 0;
   z-index: 2;
+  pointer-events: none;
 }
 .map-pin {
   pointer-events: auto;
@@ -324,7 +327,13 @@ header {
   font-size: 9px;
   font-weight: 800;
   letter-spacing: 0.5px;
-  max-width: 75%;
+  max-width: calc(100% - 65px);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.mapstate:empty {
+  display: none;
 }
 .mapstatus {
   position: absolute;
@@ -372,20 +381,6 @@ header {
   display: grid;
   grid-template-columns: 1fr 1fr;
   gap: 7px;
-}
-.filters label {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  font-size: 11px;
-}
-.filters svg {
-  width: 15px;
-  height: 15px;
-  color: #ffadd1;
-}
-.filters input {
-  accent-color: var(--pink);
 }
 .filterbox .primary {
   margin-top: 12px;
@@ -638,7 +633,7 @@ header {
   flex: none;
   background: #1c1527;
   border-top: 1px solid #523c55;
-  padding: 4px 8px max(5px, env(safe-area-inset-bottom));
+  padding: 4px 8px env(safe-area-inset-bottom);
   min-height: 55px;
   z-index: 30;
 }
@@ -968,15 +963,6 @@ header {
 .filters {
   gap: 5px;
 }
-.filters label {
-  min-width: 0;
-  overflow: hidden;
-  line-height: 1.2;
-}
-.filters input {
-  flex-shrink: 0;
-  margin: 0;
-}
 .filterbox .primary {
   margin-top: 7px;
   min-height: 34px;
@@ -1246,7 +1232,7 @@ header {
   }
   .nav {
     min-height: 36px;
-    padding: 0 4px;
+    padding: 0 4px env(safe-area-inset-bottom);
   }
   .nav button {
     gap: 1px;
@@ -1273,9 +1259,6 @@ header {
     flex-direction: row;
     right: 5px;
     top: 5px;
-  }
-  .mapstate {
-    display: none;
   }
   .livequick {
     bottom: 18px;
@@ -1368,9 +1351,6 @@ header {
   pointer-events: none;
 }
 
-.shell {
-  padding-bottom: env(safe-area-inset-bottom);
-}
 .account-gate {
   width: min(100% - 24px, 430px);
   max-height: 100dvh;
@@ -1424,12 +1404,6 @@ header {
     grid-template-columns: repeat(3, minmax(0, 1fr));
     gap: 4px;
   }
-  .filters label {
-    font-size: 9px;
-  }
-  .filters label svg {
-    display: none;
-  }
 }
 @media (max-height: 420px) {
   .workspace:has(#missionForm) {
@@ -1438,5 +1412,142 @@ header {
   }
   .workspace:has(#missionForm) .mapwrap {
     flex: 0 0 100px;
+  }
+}
+
+.filter-head {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin-bottom: 10px;
+}
+.filter-head h3 {
+  flex: 1;
+  margin: 0;
+  color: #ffd2e6;
+}
+.filter-head button {
+  min-height: 32px;
+  border-radius: 6px;
+  padding: 0 8px;
+  color: #f9ccdf;
+  background: #422a49;
+  font-size: 11px;
+}
+.filter-chip {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 40px;
+  min-width: 0;
+  padding: 5px 7px;
+  border: 1px solid #6f5276;
+  border-radius: 7px;
+  background: #30243d;
+  color: #ead9f0;
+  font-size: 11px;
+  font-weight: 720;
+  line-height: 1.15;
+  text-align: left;
+}
+.filter-chip[aria-pressed="true"] {
+  border-color: #ef83b7;
+  background: linear-gradient(125deg, #6e2d5b, #412141 78%);
+  color: #ffe4ef;
+}
+.filter-chip > svg {
+  flex: 0 0 15px;
+  width: 15px;
+  height: 15px;
+  color: #ffadd1;
+}
+.filter-check {
+  flex: 0 0 13px;
+  margin-left: auto;
+  width: 13px;
+  height: 13px;
+  border: 1px solid #9c789e;
+  border-radius: 3px;
+  line-height: 1;
+}
+.filter-check svg {
+  display: none;
+  width: 11px;
+  height: 11px;
+}
+.filter-chip[aria-pressed="true"] .filter-check {
+  background: #ffabd1;
+  color: #39203b;
+  border-color: #ffabd1;
+}
+.filter-chip[aria-pressed="true"] .filter-check svg {
+  display: block;
+}
+.team-panel {
+  padding: 10px;
+  border: 1px solid #654068;
+  border-radius: 8px;
+  background: #2a1e35;
+}
+.team-panel h3 {
+  margin: 0 0 8px;
+}
+.role-options {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 7px;
+}
+.team-roster {
+  padding: 0;
+  margin: 5px 0 9px;
+  list-style: none;
+}
+.team-roster li,
+.recipient-field {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.team-roster li {
+  justify-content: space-between;
+  padding: 5px 0;
+  border-bottom: 1px solid #5b3e60;
+  font-size: 12px;
+}
+.team-roster li span,
+.recipient-fixed {
+  color: #f8b9d8;
+  font-size: 11px;
+}
+.recipient-field label {
+  flex: none;
+  margin: 0;
+}
+.recipient-field select {
+  padding: 4px 7px;
+  min-height: 31px;
+}
+.invite-panel {
+  display: grid;
+  gap: 6px;
+  margin-top: 9px;
+}
+.invite-panel input {
+  width: 100%;
+  min-width: 0;
+  padding: 7px;
+  border: 1px solid #9c789e;
+  border-radius: 5px;
+  background: #20192c;
+}
+@media (max-width: 649px), (pointer: coarse) and (max-height: 599px) {
+  body {
+    padding: 0;
+  }
+  .shell {
+    height: 100dvh;
+    max-height: none;
+    border: 0;
+    border-radius: 0;
   }
 }

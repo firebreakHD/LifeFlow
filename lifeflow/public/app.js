@@ -61,7 +61,7 @@ const ico = (k) =>
   `<svg viewBox="0 0 24 24" aria-hidden="true">${paths[k] || paths.other}</svg>`;
 
 const poiCats = Object.keys(poiLabels),
-  center = [48.2058, 15.6232];
+  center = [48.2058, 15.6232], minPoiZoom = 13.5;
 
 function load(key, fallback) {
   try {
@@ -78,6 +78,7 @@ function store(key, value) {
 
 let quests = [],
   account = null,
+  members = [],
   appConfig = null,
   role = null,
   tab = "map";
@@ -107,10 +108,11 @@ function toast(t) {
 }
 function statusText() {
   const placeState =
-    zoom < 15
+    zoom < minPoiZoom
       ? "Orte beim Hineinzoomen"
       : liveLoaded
-        ? livePlaces.length + " Orte im Ausschnitt"
+        ? (shownPlaces ? shownPlaces + " Orte auf der Karte" : livePlaces.length
+          ? "Keine Orte für diesen Filter" : "Hier sind keine Orte in den Kartendaten")
         : poiError
           ? "Ortsdaten nicht erreichbar"
           : !appConfig?.overpassEnabled && !vectorReady && !vectorLoading
@@ -256,9 +258,14 @@ function startVector(style = appConfig.mapStyle, useFallback = true) {
           ? '<a href="https://openfreemap.org" target="_blank" rel="noopener">OpenFreeMap</a> · © OpenMapTiles'
           : "Konfigurierter Kartenanbieter";
       vector.addControl(new maplibregl.AttributionControl({ compact: true }));
+      if (vector.getSource("openmaptiles") && !vector.getLayer("lifeflow-poi-source")) {
+        vector.addLayer({ id: "lifeflow-poi-source", type: "circle",
+          source: "openmaptiles", "source-layer": "poi", paint: { "circle-opacity": 0 } });
+      }
       syncCamera();
       drawTiles();
       schedulePlaces();
+      scheduleLocality();
       statusText();
     });
     vector.on("move", () => {
@@ -271,6 +278,7 @@ function startVector(style = appConfig.mapStyle, useFallback = true) {
       if (vectorReady) {
         syncCamera();
         schedulePlaces();
+        scheduleLocality();
         statusText();
       }
     });
@@ -290,6 +298,7 @@ function startVector(style = appConfig.mapStyle, useFallback = true) {
 
 const markerNodes = new Map();
 let markerUsed = new Set();
+let shownPlaces = 0;
 function addMarker(p, type, selected, cb) {
   let [x, y] = pointToScreen(p.lat, p.lng),
     r = $("map").getBoundingClientRect();
@@ -328,8 +337,9 @@ function addMarker(p, type, selected, cb) {
 function drawMarkers() {
   if (tab !== "map") return;
   markerUsed = new Set();
+  let count = 0;
   $("markers").classList.toggle("choosing", !!draft && role === "partner");
-  if (showPOIs && zoom >= 15) {
+  if (showPOIs && zoom >= minPoiZoom) {
     let places = livePlaces,
       used = new Set(),
       r = $("map").getBoundingClientRect();
@@ -344,11 +354,16 @@ function drawMarkers() {
         y > r.height
       )
         continue;
-      let k = Math.round(x / 29) + ":" + Math.round(y / 29);
+      let k = Math.round(x / 38) + ":" + Math.round(y / 38);
       if (used.has(k) && focusPlace?.id !== p.id) continue;
       used.add(k);
       addMarker(p, "poi", focusPlace?.id === p.id, () => selectPlace(p));
+      count++;
     }
+  }
+  if (shownPlaces !== count) {
+    shownPlaces = count;
+    statusText();
   }
   for (let q of quests.filter((q) => q.status !== "done"))
     addMarker(q, "quest", selection === q.id, () => {
@@ -384,12 +399,12 @@ function setView(lat, lng, z = zoom) {
   }
   drawTiles();
   schedulePlaces();
+  scheduleLocality();
 }
 function selectPlace(p) {
   selection = null;
   focusPlace = p;
-  if (role === "partner") {
-    if (!draft) draft = newDraft();
+  if (draft && role === "partner") {
     draft.lat = p.lat;
     draft.lng = p.lng;
     draft.address = p.name;
@@ -399,6 +414,10 @@ function selectPlace(p) {
   } else renderSheet();
   drawMarkers();
 }
+function eligiblePlayers() {
+  return members.filter((member) => member.role === "player" && member.id !== account?.id);
+}
+
 function newDraft() {
   return {
     title: "",
@@ -410,6 +429,7 @@ function newDraft() {
     lng: null,
     address: "",
     requestId: requestId(),
+    recipientId: eligiblePlayers().length === 1 ? eligiblePlayers()[0].id : "",
   };
 }
 function placeIcon(cat) {
@@ -425,10 +445,15 @@ function editMission(q) {
   renderSheet();
   drawMarkers();
 }
-function openDraft() {
+function openDraft(place) {
+  if (!eligiblePlayers().length) return toast("Ein anderes Konto muss zuerst Spieler auswählen.");
   selection = null;
   focusPlace = null;
   draft = newDraft();
+  if (place) {
+    selectPlace(place);
+    return;
+  }
   renderSheet();
   drawMarkers();
   toast("Ort auf Karte antippen oder oben suchen");
@@ -471,7 +496,7 @@ const map = $("map");
 let pointers = new Map(),
   gesture = null;
 function mapClick(lat, lng) {
-  if (role === "partner") pickPoint(lat, lng);
+  if (role === "partner" && (draft || eligiblePlayers().length)) pickPoint(lat, lng);
   else {
     selection = null;
     focusPlace = null;
@@ -536,7 +561,7 @@ function endPointer(e, cancel = false) {
     if (!cancel && g && !g.moved && !g.pinch) {
       let r = map.getBoundingClientRect(),
         p = screenToPoint(e.clientX - r.left, e.clientY - r.top);
-      if (role === "partner") pickPoint(...p);
+      if (role === "partner" && (draft || eligiblePlayers().length)) pickPoint(...p);
       else {
         selection = null;
         focusPlace = null;
@@ -602,7 +627,11 @@ function renderSheet() {
   }
   let q = quests.find((q) => q.id === selection);
   if (draft && role === "partner") {
-    s.innerHTML = `<div class="handle"></div><div class="sheet-head"><h2>${draft.id ? "Mission bearbeiten" : "Neue Mission"}</h2><button class="x" id="closeSheet" aria-label="Abbrechen">${ico("close")}</button></div><form class="form" id="missionForm"><div class="selection"><span id="draftSymbol">${ico(draftIcon())}</span><span id="addressPreview">${draft.lat === null ? "Ort auf Karte wählen oder Adresse suchen" : E(settings.showAddress ? "Standort ausgewählt" : draft.address)}</span></div>${settings.showAddress ? `<input id="addressField" disabled aria-label="Ausgewählter Ort" value="${E(draft.address)}" placeholder="Noch kein Ort ausgewählt">` : ""}<div><label for="title">Was soll erledigt werden? *</label><input id="title" name="title" required maxlength="80" placeholder="z. B. Kaffee holen" value="${E(draft.title)}"></div><div class="split"><div class="picker-field"><label for="date">Datum <span class="optional">optional</span></label><div class="fieldwrap"><input id="date" name="date" type="text" inputmode="numeric" placeholder="TT.MM.JJJJ" maxlength="10" autocomplete="off" value="${E(dateDisplay(draft.date))}"><span class="fieldicon" id="dateIcon">${calendarIcon}</span></div></div><div class="picker-field"><label for="time">Uhrzeit <span class="optional">optional</span></label><div class="fieldwrap"><input id="time" name="time" type="text" inputmode="numeric" placeholder="HH:MM" maxlength="5" autocomplete="off" value="${E(draft.time)}"><span class="fieldicon" id="timeIcon">${clockIcon}</span></div></div></div><div><label for="description">Beschreibung <span class="optional">optional</span></label><textarea id="description" name="description" maxlength="500" rows="1" placeholder="Zusätzliche Infos …">${E(draft.description)}</textarea></div><button class="primary" type="submit">${ico("plus")} ${draft.id ? "Änderungen speichern" : "Mission hinzufügen"}</button></form>`;
+    const recipient = draft.id
+      ? `<div class="recipient-fixed">Für <strong>${E(draft.recipient_name || "zugewiesenes Konto")}</strong></div>`
+      : `<div class="recipient-field"><label for="recipientId">Für Spieler</label><select id="recipientId" name="recipientId" required>${recipientOptions()}</select></div>`;
+    s.innerHTML = `<div class="handle"></div><div class="sheet-head"><h2>${draft.id ? "Mission bearbeiten" : "Neue Mission"}</h2><button class="x" id="closeSheet" aria-label="Abbrechen">${ico("close")}</button></div><form class="form" id="missionForm">${recipient}<div class="selection"><span id="draftSymbol">${ico(draftIcon())}</span><span id="addressPreview">${draft.lat === null ? "Ort auf Karte wählen oder Adresse suchen" : E(settings.showAddress ? "Standort ausgewählt" : draft.address)}</span></div>${settings.showAddress ? `<input id="addressField" disabled aria-label="Ausgewählter Ort" value="${E(draft.address)}" placeholder="Noch kein Ort ausgewählt">` : ""}<div><label for="title">Was soll erledigt werden? *</label><input id="title" name="title" required maxlength="80" placeholder="z. B. Kaffee holen" value="${E(draft.title)}"></div><div class="split"><div class="picker-field"><label for="date">Datum <span class="optional">optional</span></label><div class="fieldwrap"><input id="date" name="date" type="text" inputmode="numeric" placeholder="TT.MM.JJJJ" maxlength="10" autocomplete="off" value="${E(dateDisplay(draft.date))}"><span class="fieldicon" id="dateIcon">${calendarIcon}</span></div></div><div class="picker-field"><label for="time">Uhrzeit <span class="optional">optional</span></label><div class="fieldwrap"><input id="time" name="time" type="text" inputmode="numeric" placeholder="HH:MM" maxlength="5" autocomplete="off" value="${E(draft.time)}"><span class="fieldicon" id="timeIcon">${clockIcon}</span></div></div></div><div><label for="description">Beschreibung <span class="optional">optional</span></label><textarea id="description" name="description" maxlength="500" rows="1" placeholder="Zusätzliche Infos …">${E(draft.description)}</textarea></div><button class="primary" type="submit">${ico("plus")} ${draft.id ? "Änderungen speichern" : "Mission hinzufügen"}</button></form>`;
+    if ($("recipientId")) $("recipientId").value = draft.recipientId;
     $("closeSheet").onclick = () => {
       draft = null;
       focusPlace = null;
@@ -638,7 +667,12 @@ function renderSheet() {
     return;
   }
   if (q) {
-    s.innerHTML = `<div class="handle"></div><div class="missionline"><div class="missionico">${ico(q.cat)}</div><div class="copy"><div class="reward">${status(q).toUpperCase()} · ${E(cats[q.cat] || "Mission")}</div><h2>${E(q.title)}</h2></div><button class="x" id="closeSheet" aria-label="Schließen">${ico("close")}</button></div><p class="sub">${ico("pin")} ${E(q.address || "Kartenpunkt")}${fmt(q) ? " · " + E(fmt(q)) : ""}</p>${q.description ? `<p class="sub">${E(q.description)}</p>` : ""}<div class="actions">${role === "player" ? `<button class="primary" id="progress">${ico(q.status === "open" ? "play" : q.status === "active" ? "check" : "plus")} ${q.status === "open" ? "Mission starten" : q.status === "active" ? "Abschließen" : "Wieder öffnen"}</button><button class="secondary" id="route">${ico("nav")} Route</button>` : `<button class="primary" id="editMission">${ico("list")} Bearbeiten</button><button class="secondary" id="deleteMission">Löschen</button>`}</div>`;
+    const canPlay = role === "player" && q.recipient_id === account.id;
+    const canEdit = role === "partner" && q.creator_id === account.id;
+    const actions = canPlay
+      ? `<button class="primary" id="progress">${ico(q.status === "open" ? "play" : q.status === "active" ? "check" : "plus")} ${q.status === "open" ? "Mission starten" : q.status === "active" ? "Abschließen" : "Wieder öffnen"}</button>`
+      : canEdit ? `<button class="primary" id="editMission">${ico("list")} Bearbeiten</button><button class="secondary" id="deleteMission">Löschen</button>` : "";
+    s.innerHTML = `<div class="handle"></div><div class="missionline"><div class="missionico">${ico(q.cat)}</div><div class="copy"><div class="reward">${status(q).toUpperCase()} · ${E(cats[q.cat] || "Mission")}</div><h2>${E(q.title)}</h2></div><button class="x" id="closeSheet" aria-label="Schließen">${ico("close")}</button></div><p class="sub">${ico("pin")} ${E(q.address || "Kartenpunkt")}${fmt(q) ? " · " + E(fmt(q)) : ""}</p>${q.description ? `<p class="sub">${E(q.description)}</p>` : ""}<div class="actions">${actions}<button class="secondary" id="route">${ico("nav")} Route</button></div>`;
     $("closeSheet").onclick = () => {
       selection = null;
       renderSheet();
@@ -656,20 +690,21 @@ function renderSheet() {
   }
   if (focusPlace) {
     let p = focusPlace;
-    s.innerHTML = `<div class="handle"></div><div class="missionline"><div class="missionico">${ico(p.cat)}</div><div class="copy"><div class="reward">${E(cats[p.cat] || "Ort")}</div><h2>${E(p.name)}</h2></div><button class="x" id="closeSheet" aria-label="Schließen">${ico("close")}</button></div><div class="actions"><button class="secondary" id="placeRoute">${ico("nav")} Route zum Ort</button></div>`;
+    s.innerHTML = `<div class="handle"></div><div class="missionline"><div class="missionico">${ico(p.cat)}</div><div class="copy"><div class="reward">${E(cats[p.cat] || "Ort")}</div><h2>${E(p.name)}</h2></div><button class="x" id="closeSheet" aria-label="Schließen">${ico("close")}</button></div><div class="actions">${role === "partner" && eligiblePlayers().length ? `<button class="primary" id="missionForPlace">${ico("plus")} Mission hier</button>` : ""}<button class="secondary" id="placeRoute">${ico("nav")} Route zum Ort</button></div>`;
     $("closeSheet").onclick = () => {
       focusPlace = null;
       renderSheet();
       drawMarkers();
     };
     $("placeRoute").onclick = () => openRoute(p);
+    if ($("missionForPlace")) $("missionForPlace").onclick = () => openDraft(p);
     return;
   }
   s.innerHTML =
     role === "partner"
-      ? `<div class="quick"><div><h2>Mission Control</h2><p>Ort antippen oder suchen</p></div><button class="primary" id="newMission">${ico("plus")} Neue Mission</button></div>`
+      ? `<div class="quick"><div><h2>Mission Control</h2><p>${eligiblePlayers().length ? "Ort antippen oder suchen" : "Ein anderes Konto muss als Spieler aktiv sein."}</p></div>${eligiblePlayers().length ? `<button class="primary" id="newMission">${ico("plus")} Neue Mission</button>` : ""}</div>`
       : `<div class="quick"><div><h2>Freie Erkundung</h2><p>Mission oder Ort auf der Karte antippen</p></div><span class="reward">${quests.filter((q) => q.status !== "done").length} OFFEN</span></div>`;
-  if ($("newMission")) $("newMission").onclick = openDraft;
+  if ($("newMission")) $("newMission").onclick = () => openDraft();
 }
 let listPage = 0;
 function renderPage() {
@@ -684,7 +719,7 @@ function renderPage() {
             .slice(listPage * size, (listPage + 1) * size)
             .map(
               (q) =>
-                `<button class="item" data-q="${E(q.id)}"><span class="missionico">${ico(q.cat)}</span><span><strong>${E(q.title)}</strong><small>${E(q.address)} · ${status(q)}</small></span><span class="reward">${q.status === "done" ? "✓" : ""}</span></button>`,
+                `<button class="item" data-q="${E(q.id)}"><span class="missionico">${ico(q.cat)}</span><span><strong>${E(q.title)}</strong><small>${q.recipient_name ? "Für " + E(q.recipient_name) + " · " : ""}${E(q.address)} · ${status(q)}</small></span><span class="reward">${q.status === "done" ? "✓" : ""}</span></button>`,
             )
             .join("")
         : '<p class="note">Keine Missionen.</p>'
@@ -790,6 +825,7 @@ function closeFilter() {
   filterOpen = false;
   $("filterbox").classList.add("hidden");
   $("filterToggle").classList.remove("on");
+  $("filterToggle").setAttribute("aria-expanded", "false");
 }
 $("searchToggle").onclick = () => {
   if (searchOpen) return closeSearch();
@@ -800,30 +836,51 @@ $("searchToggle").onclick = () => {
   $("searchToggle").classList.add("on");
   $("searchInput").focus();
 };
+function renderPlaceFilters() {
+  $("filters").innerHTML = poiCats.map((category) => `
+    <button class="filter-chip" type="button" data-filter="${category}" aria-pressed="${visibleCats.has(category)}">
+      ${ico(category)}<span>${E(cats[category])}</span><span class="filter-check">${ico("check")}</span>
+    </button>`).join("");
+}
+
+function applyPlaceFilters() {
+  store("visibleCats", [...visibleCats]);
+  if (!showPOIs && visibleCats.size) {
+    showPOIs = true;
+    store("showPOIs", true);
+    schedulePlaces();
+  }
+  drawMarkers();
+  statusText();
+}
+
+$("filters").onclick = (event) => {
+  const button = event.target.closest("[data-filter]");
+  if (!button) return;
+  const category = button.dataset.filter;
+  if (visibleCats.has(category)) visibleCats.delete(category);
+  else visibleCats.add(category);
+  button.setAttribute("aria-pressed", visibleCats.has(category));
+  applyPlaceFilters();
+};
+$("filterAll").onclick = () => {
+  visibleCats = new Set(poiCats);
+  renderPlaceFilters();
+  applyPlaceFilters();
+};
+$("filterClear").onclick = () => {
+  visibleCats.clear();
+  renderPlaceFilters();
+  applyPlaceFilters();
+};
 $("filterToggle").onclick = () => {
   if (filterOpen) return closeFilter();
   closeSearch();
   filterOpen = true;
   $("filterbox").classList.remove("hidden");
   $("filterToggle").classList.add("on");
-  $("filters").innerHTML = poiCats
-    .map(
-      (k) =>
-        `<label><input type="checkbox" data-filter="${k}" ${visibleCats.has(k) ? "checked" : ""}>${ico(k)}${E(cats[k])}</label>`,
-    )
-    .join("");
-  $("filters")
-    .querySelectorAll("input")
-    .forEach(
-      (b) =>
-        (b.onchange = () => {
-          if (b.checked) visibleCats.add(b.dataset.filter);
-          else visibleCats.delete(b.dataset.filter);
-          store("visibleCats", [...visibleCats]);
-          drawMarkers();
-          schedulePlaces();
-        }),
-    );
+  $("filterToggle").setAttribute("aria-expanded", "true");
+  renderPlaceFilters();
 };
 
 let searchAbort;
@@ -835,6 +892,44 @@ async function reverseLookup(lat, lng) {
   const params = new URLSearchParams({ lat, lon: lng });
   const result = await api("reverse?" + params);
   return result.places[0]?.name || "";
+}
+
+let localityTimer;
+let localityKey = "";
+let lastLocality = "";
+const localityCache = new Map();
+
+function scheduleLocality() {
+  if (tab !== "map") return;
+  const [lat, lon] = mapCenter;
+  const key = lat.toFixed(3) + "," + lon.toFixed(3);
+  if (key === localityKey) return;
+  localityKey = key;
+  clearTimeout(localityTimer);
+  const known = localityCache.get(key);
+  if (known) {
+    lastLocality = known;
+    $("mapstate").textContent = known;
+    return;
+  }
+  if (zoom < 10) {
+    $("mapstate").textContent = "";
+    return;
+  }
+  localityTimer = setTimeout(async () => {
+    try {
+      const result = await api("reverse?" + new URLSearchParams({lat, lon}));
+      if (localityKey !== key) return;
+      lastLocality = result.places[0]?.locality || "";
+      $("mapstate").textContent = lastLocality;
+      if (lastLocality) {
+        localityCache.set(key, lastLocality);
+        if (localityCache.size > 60) localityCache.delete(localityCache.keys().next().value);
+      }
+    } catch {
+      if (localityKey === key) localityKey = "";
+    }
+  }, 420);
 }
 
 function displayResults(items, notice = "", pg = 0) {
@@ -965,6 +1060,10 @@ function inside(p, b) {
   );
 }
 
+function placeRank(place) {
+  return (place.cat === "transport" ? 4 : 0) + (place.name === cats[place.cat] ? 1 : 0);
+}
+
 function mergePlaces() {
   if (tab !== "map") return;
   let b = viewport(),
@@ -977,7 +1076,7 @@ function mergePlaces() {
     keys.add(key);
     out.push(p);
   }
-  livePlaces = out;
+  livePlaces = out.sort((a, b) => placeRank(a) - placeRank(b));
   liveLoaded =
     out.length > 0 ||
     osmBox === activeBox ||
@@ -986,7 +1085,7 @@ function mergePlaces() {
   statusText();
 }
 function readTilePlaces() {
-  if (!vectorReady || zoom < 15 || tab !== "map") return;
+  if (!vectorReady || zoom < minPoiZoom || tab !== "map") return;
   let b = viewport(),
     out = [],
     seen = new Set();
@@ -1029,7 +1128,7 @@ function schedulePlaces() {
     return;
   cancelPlaces();
   let b = viewport();
-  if (zoom < 15 || !showPOIs || !b.width || !b.height) {
+  if (zoom < minPoiZoom || !showPOIs || !b.width || !b.height) {
     livePlaces = [];
     tilePlaces = [];
     osmPlaces = [];
@@ -1075,7 +1174,7 @@ function schedulePlaces() {
   );
 }
 async function loadPlaces(box, generation) {
-  if (generation !== poiGeneration || tab !== "map" || zoom < 15 || !showPOIs)
+  if (generation !== poiGeneration || tab !== "map" || zoom < minPoiZoom || !showPOIs)
     return;
   lastLive = Date.now();
   const controller = new AbortController();
@@ -1350,12 +1449,45 @@ function updateMissionList(changed = false) {
   } else if (tab === "list") renderPage();
 }
 
+function recipientOptions() {
+  return '<option value="">Spieler auswählen</option>' + eligiblePlayers().map(
+    (member) => `<option value="${E(member.id)}">${E(member.username)}</option>`,
+  ).join("");
+}
+
+function teamRoster() {
+  return members.map((member) => `<li><strong>${E(member.username)}${member.id === account.id ? " (du)" : ""}</strong>
+    <span>${member.role === "player" ? "Spieler" : "Partner"}</span></li>`).join("");
+}
+
+function readTeam(data) {
+  const roleChanged = data.user.role !== role;
+  const membersChanged = JSON.stringify(data.members) !== JSON.stringify(members);
+  account = data.user;
+  role = account.role;
+  members = data.members;
+  if (roleChanged) {
+    if (role !== "partner") draft = null;
+    render();
+  } else if (membersChanged) {
+    if ($("teamRoster")) $("teamRoster").innerHTML = teamRoster();
+    if ($("recipientId")) {
+      $("recipientId").innerHTML = recipientOptions();
+      if (!eligiblePlayers().some((member) => member.id === draft.recipientId)) {
+        draft.recipientId = eligiblePlayers().length === 1 ? eligiblePlayers()[0].id : "";
+      }
+      $("recipientId").value = draft.recipientId;
+    } else if (tab === "map" && !draft) renderSheet();
+  }
+}
+
 async function pollMissions() {
   clearTimeout(syncTimer);
   const started = changeGeneration;
   try {
     const data = await api("missions");
     if (!missionWritePending && started === changeGeneration) {
+      readTeam(data);
       const changed = JSON.stringify(data.missions) !== JSON.stringify(quests);
       if (changed) {
         quests = data.missions;
@@ -1434,6 +1566,7 @@ function saveDraft(form) {
           time,
           updatedAt: updated_at,
           requestId: current.requestId,
+          recipientId: current.recipientId,
         },
       });
       applyMission(data.mission);
@@ -1483,9 +1616,24 @@ function setAccountMessage(text) {
 function renderSettings(page) {
   page.innerHTML = `<h2>Einstellungen</h2><div class="account-settings">
     <div class="setting"><span><strong>${E(account.username)}</strong>
-    <small>${role === "player" ? "Hauptkonto" : "Partnerkonto"} · LifeFlow ${E(appConfig.version)}</small></span>
+    <small>${account.admin ? "Hauptkonto · " : ""}LifeFlow ${E(appConfig.version)}</small></span>
     <button class="secondary" id="logout">Abmelden</button></div>
-    ${role === "player" && !account.linked ? '<button class="secondary" id="invite">Partner einladen</button>' : ""}
+    <section class="team-panel">
+      <h3>Team</h3>
+      <div class="role-options" aria-label="Deine Rolle">
+        <button type="button" class="filter-chip" data-role="player" aria-pressed="${role === "player"}">${ico("user")} Spieler</button>
+        <button type="button" class="filter-chip" data-role="partner" aria-pressed="${role === "partner"}">${ico("list")} Partner</button>
+      </div>
+      <p class="note">Partner vergeben Missionen. Spieler nehmen sie an.</p>
+      <ul class="team-roster" id="teamRoster">${teamRoster()}</ul>
+      ${account.admin ? '<button class="secondary" id="invite">Person einladen</button>' : ""}
+      <div class="invite-panel hidden" id="invitePanel">
+        <label for="inviteCode">Code zum Einlösen · 24 Stunden gültig</label>
+        <input id="inviteCode" readonly>
+        <button class="secondary" id="copyInvite">Code kopieren</button>
+        <p class="note">Die eingeladene Person öffnet LifeFlow und wählt „Einladung einlösen“.</p>
+      </div>
+    </section>
     <div id="accountMessage" class="note" role="status"></div>
     <div class="setting"><label for="showAddress">Ortsfeld im Formular anzeigen</label>
     <input id="showAddress" type="checkbox" ${settings.showAddress ? "checked" : ""}></div>
@@ -1502,6 +1650,35 @@ function renderSettings(page) {
     <button class="primary" type="submit">Passwort speichern</button></form></details>
     <p class="note">Zeitzone für Termine · ${E(appConfig.timezone)}. Zur Ortssuche und Kartenanzeige
       werden Suchbegriffe und Koordinaten an die konfigurierten Kartendienste gesendet.</p></div>`;
+  page.querySelectorAll("[data-role]").forEach((button) => {
+    button.onclick = async () => {
+      if (button.dataset.role === role || missionWritePending) return;
+      missionWritePending = true;
+      changeGeneration++;
+      page.querySelectorAll("[data-role]").forEach((item) => { item.disabled = true; });
+      try {
+        const data = await api("role", {method: "PATCH", body: {role: button.dataset.role}});
+        readTeam(data);
+        setAccountMessage("Rolle gespeichert. Deine Missionen bleiben erhalten.");
+      } catch (error) {
+        setAccountMessage(error.message);
+      } finally {
+        missionWritePending = false;
+        page.querySelectorAll("[data-role]").forEach((item) => { item.disabled = false; });
+      }
+    };
+  });
+  $("copyInvite").onclick = async () => {
+    const input = $("inviteCode");
+    try {
+      await navigator.clipboard.writeText(input.value);
+      setAccountMessage("Einladungscode kopiert");
+    } catch {
+      input.focus();
+      input.select();
+      setAccountMessage("Code markieren und kopieren.");
+    }
+  };
   $("showAddress").onchange = (e) => {
     settings.showAddress = e.target.checked;
     store("settings", settings);
@@ -1530,9 +1707,11 @@ function renderSettings(page) {
       button.disabled = true;
       try {
         const data = await api("invite", { method: "POST" });
-        setAccountMessage(
-          "Einladungscode (einmalig, 24 Stunden gültig)\n" + data.code,
-        );
+        $("inviteCode").value = data.code;
+        $("invitePanel").classList.remove("hidden");
+        setAccountMessage("Einladung erstellt.");
+        $("inviteCode").focus();
+        $("inviteCode").select();
       } catch (error) {
         setAccountMessage(error.message);
       } finally {
@@ -1566,7 +1745,7 @@ function showAuth(mode) {
   const label = {
     setup: "Hauptkonto einrichten",
     login: "Anmelden",
-    redeem: "Partnerkonto anlegen",
+    redeem: "Teamkonto anlegen",
   }[mode];
   const code = mode === "setup" ? "setupCode" : "inviteCode";
   gate.innerHTML = `<div class="brand">Life<em>Flow</em></div><h1>${label}</h1>
