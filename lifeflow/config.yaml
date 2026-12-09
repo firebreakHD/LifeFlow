@@ -1,0 +1,40 @@
+name: LifeFlow
+version: "0.1.0"
+slug: lifeflow
+description: Kartenbasierte Missionen für zwei Personen
+arch:
+  - amd64
+startup: application
+boot: auto
+init: false
+ingress: true
+ingress_port: 8099
+panel_title: LifeFlow
+panel_icon: mdi:map-marker-path
+panel_admin: false
+ports:
+  8100/tcp: null
+ports_description:
+  8100/tcp: Eigenständige Web-App für LAN, VPN oder HTTPS-Reverse-Proxy
+options:
+  setup_code: ""
+  standalone: false
+  ingress_secure_cookie: false
+  public_url: ""
+  map_style: https://tiles.openfreemap.org/styles/positron
+  fallback_style: https://tiles.openfreemap.org/styles/liberty
+  geocoder: https://photon.komoot.io
+  overpass: ""
+  timezone: Europe/Vienna
+  log_level: info
+schema:
+  setup_code: password
+  standalone: bool
+  ingress_secure_cookie: bool
+  public_url: str
+  map_style: url
+  fallback_style: url
+  geocoder: url
+  overpass: str
+  timezone: str
+  log_level: list(info|warn|error)

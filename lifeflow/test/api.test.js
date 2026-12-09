@@ -1,0 +1,166 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {mkdtemp, rm} from 'node:fs/promises';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {spawn} from 'node:child_process';
+import {once} from 'node:events';
+import {createServer} from 'node:http';
+import {DatabaseSync} from 'node:sqlite';
+import {setTimeout as delay} from 'node:timers/promises';
+
+test('API: Konten, Kategorien, Rollen, Synchronisation, Anbieter und Neustart', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'lifeflow-test-'));
+  let providersCalled = 0;
+  let providerFailure = false;
+  const provider = createServer((req, res) => {
+    providersCalled++;
+    if (providerFailure) {
+      res.writeHead(429).end();
+      return;
+    }
+    res.setHeader('content-type', 'application/json');
+    if (req.method === 'POST') {
+      res.end(JSON.stringify({elements: [
+        {type: 'node', id: 1, lat: 48.21, lon: 15.62, tags: {amenity: 'school', name: 'Poly'}},
+        {type: 'node', id: 2, lat: 50, lon: 15.62, tags: {shop: 'supermarket', name: 'Billa'}},
+      ]}));
+    } else res.end(JSON.stringify({features: [
+      {geometry: {type: 'Point', coordinates: [15.62, 48.21]}, properties: {name: 'Spar Express'}},
+    ]}));
+  }).listen(0, '127.0.0.1');
+  await once(provider, 'listening');
+  const providerURL = 'http://127.0.0.1:' + provider.address().port;
+  const portServer = createServer().listen(0, '127.0.0.1');
+  await once(portServer, 'listening');
+  const port = portServer.address().port;
+  await new Promise(resolve => portServer.close(resolve));
+  const root = 'http://127.0.0.1:' + port + '/ha/flows/';
+  let processHandle;
+
+  async function stop() {
+    if (processHandle?.exitCode === null && processHandle?.signalCode === null) {
+      const closed = once(processHandle, 'exit');
+      processHandle.kill();
+      await closed;
+    }
+  }
+  t.after(async () => {
+    await stop();
+    provider.close();
+    await rm(dir, {recursive: true, force: true});
+  });
+
+  async function start() {
+    const {writeFile} = await import('node:fs/promises');
+    await writeFile(join(dir, 'options.json'), JSON.stringify({
+      standalone: true, setup_code: 'test-setup-code-123456', public_url: 'https://test.invalid/ha/flows/',
+      geocoder: providerURL, overpass: providerURL + '/interpreter',
+    }));
+    processHandle = spawn(process.execPath, ['server.js'], {
+      env: {...process.env, LIFEFLOW_DATA: dir, LIFEFLOW_OPTIONS: join(dir, 'options.json'),
+        LIFEFLOW_PORT: String(port), LIFEFLOW_HOST: '127.0.0.1', LIFEFLOW_INGRESS_PORT: '0'},
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    let logs = '';
+    for (const stream of [processHandle.stdout, processHandle.stderr]) stream.on('data', chunk => logs += chunk);
+    for (let i = 0; i < 80; i++) {
+      if ((await fetch(root + 'health').catch(() => null))?.ok) return;
+      if (processHandle.exitCode !== null) break;
+      await delay(50);
+    }
+    assert.fail('Serverstart: ' + logs);
+  }
+
+  async function fetchAPI(path, {body, method, cookie, headers = {}} = {}) {
+    const res = await fetch(root + 'api/v1/' + path, {
+      method: method || (body ? 'POST' : 'GET'),
+      headers: {'x-lifeflow-request': '1', ...headers, ...(cookie && {cookie}),
+        ...(body && {'content-type': 'application/json'})},
+      ...(body && {body: JSON.stringify(body)}),
+    });
+    const setCookie = res.headers.get('set-cookie');
+    return {status: res.status, data: await res.json(), setCookie, cookie: setCookie?.split(';')[0]};
+  }
+
+  await start();
+  assert.equal((await fetch(root + 'manifest.webmanifest')).ok, true);
+  assert.equal((await fetch(root + 'sw.js')).ok, true);
+  assert.equal((await fetchAPI('session')).data.setupRequired, true);
+  assert.equal((await fetchAPI('missions')).status, 401);
+
+  const password = 'Long test password 17!';
+  const setupBody = {username: 'player', password, setupCode: 'test-setup-code-123456'};
+  assert.equal((await fetchAPI('setup', {body: setupBody, headers: {'x-lifeflow-request': ''}})).status, 403);
+  const player = await fetchAPI('setup', {body: setupBody});
+  assert.equal(player.status, 200);
+  assert.match(player.setCookie, /HttpOnly; SameSite=Strict; Max-Age=\d+; Secure/);
+  assert.equal((await fetchAPI('setup', {body: setupBody})).status, 409);
+  const stored = new DatabaseSync(join(dir, 'lifeflow.sqlite'));
+  assert.match(stored.prepare('SELECT password_hash FROM users').get().password_hash, /^[a-f0-9]{32}:[a-f0-9]{128}$/);
+  const invite = await fetchAPI('invite', {cookie: player.cookie, method: 'POST'});
+  const partnerBody = {username: 'partner', password, inviteCode: invite.data.code};
+  const partner = await fetchAPI('redeem', {body: partnerBody});
+  assert.equal(partner.data.user.role, 'partner');
+  assert.equal((await fetchAPI('redeem', {body: partnerBody})).status, 400);
+
+  const payload = {
+    requestId: '0123456789abcdef01234567', title: 'Billa', lat: 48.21, lng: 15.62,
+    description: '<b>Milch</b>', date: '', time: '07:15',
+  };
+  assert.equal((await fetchAPI('missions', {body: payload, cookie: player.cookie})).status, 403);
+  assert.equal((await fetchAPI('missions', {body: {...payload, date: '2026-02-29'}, cookie: partner.cookie})).status, 400);
+  const created = await fetchAPI('missions', {body: payload, cookie: partner.cookie});
+  assert.equal(created.status, 201);
+  const mission = created.data.mission;
+  assert.equal(mission.cat, 'supermarket');
+  assert.equal(mission.description, '<b>Milch</b>');
+  assert.equal((await fetchAPI('missions', {body: payload, cookie: partner.cookie})).data.mission.id, mission.id);
+  assert.equal((await fetchAPI('missions', {cookie: player.cookie})).data.missions.length, 1);
+
+  stored.prepare('INSERT INTO households VALUES (?)').run('separate');
+  const hash = stored.prepare("SELECT password_hash FROM users WHERE username='player'").get().password_hash;
+  stored.prepare('INSERT INTO users VALUES (?, ?, ?, ?, ?)').run('separate-user', 'separate', 'outsider', hash, 'player');
+  stored.close();
+  const outsider = await fetchAPI('login', {body: {username: 'outsider', password}});
+  assert.equal((await fetchAPI('missions', {cookie: outsider.cookie})).data.missions.length, 0);
+  assert.equal((await fetchAPI('missions/' + mission.id, {cookie: outsider.cookie, method: 'PATCH',
+    body: {status: 'active', updatedAt: mission.updated_at}})).status, 404);
+
+  const active = await fetchAPI('missions/' + mission.id, {cookie: player.cookie, method: 'PATCH',
+    body: {status: 'active', updatedAt: mission.updated_at}});
+  const done = await fetchAPI('missions/' + mission.id, {cookie: player.cookie, method: 'PATCH',
+    body: {status: 'done', updatedAt: active.data.mission.updated_at}});
+  assert.equal(done.data.mission.status, 'done');
+  assert.equal((await fetchAPI('missions', {cookie: partner.cookie})).data.missions[0].status, 'done');
+  assert.equal((await fetchAPI('missions/' + mission.id, {cookie: player.cookie, method: 'PATCH',
+    body: {status: 'open', updatedAt: mission.updated_at}})).status, 409);
+
+  const search = 'search?q=SPAR&lat=48.21&lon=15.62';
+  assert.equal((await fetchAPI(search, {cookie: partner.cookie})).data.places[0].cat, 'supermarket');
+  const places = 'places?bbox=48.2,15.61,48.22,15.63';
+  for (let i = 0; i < 2; i++) {
+    assert.deepEqual((await fetchAPI(places, {cookie: partner.cookie})).data.places.map(place => place.cat), ['school']);
+  }
+  assert.equal((await fetchAPI('places?bbox=0,0,85,179', {cookie: partner.cookie})).status, 400);
+  assert.equal(providersCalled, 2);
+  providerFailure = true;
+  await delay(1250);
+  const failed = search.replace('SPAR', 'Billa');
+  assert.equal((await fetchAPI(failed, {cookie: partner.cookie})).status, 429);
+  assert.equal((await fetchAPI(failed, {cookie: partner.cookie})).status, 429);
+  assert.equal(providersCalled, 3);
+
+  await stop();
+  await start();
+  assert.equal((await fetchAPI('missions', {cookie: player.cookie})).data.missions[0].status, 'done');
+  const changed = await fetchAPI('password', {cookie: player.cookie, body: {currentPassword: password, password: password + '!'}});
+  assert.equal(changed.status, 200);
+  assert.equal((await fetchAPI('missions', {cookie: player.cookie})).status, 401);
+  assert.equal((await fetchAPI('logout', {cookie: changed.cookie, method: 'POST'})).status, 200);
+  for (let i = 0; i < 9; i++) {
+    const login = await fetchAPI('login', {body: {username: 'invalid', password}});
+    assert.equal(login.status, i >= 8 ? 429 : 401);
+  }
+  assert.equal((await fetchAPI('missions', {cookie: changed.cookie})).status, 401);
+});

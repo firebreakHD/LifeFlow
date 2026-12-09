@@ -1,0 +1,99 @@
+<!doctype html>
+<html lang="de">
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      name="viewport"
+      content="width=device-width,initial-scale=1,viewport-fit=cover"
+    />
+    <title>LifeFlow</title>
+    <link rel="stylesheet" href="maplibre.css" />
+    <link rel="stylesheet" href="app.css" />
+    <link rel="manifest" href="manifest.webmanifest" />
+    <link rel="apple-touch-icon" href="icon-192.png" />
+    <meta name="theme-color" content="#181220" />
+    <script src="maplibre.js" defer></script>
+  </head>
+  <body>
+    <div id="accountGate" class="account-gate" aria-live="polite">
+      <div class="brand">Life<em>Flow</em></div>
+      <p>LifeFlow wird geladen …</p>
+    </div>
+    <div class="shell hidden">
+      <header>
+        <div class="brand">Life<em>Flow</em></div>
+      </header>
+      <div class="heading">
+        <h1 id="heading"></h1>
+        <small id="headingInfo"></small>
+      </div>
+      <div id="workspace" class="workspace">
+        <div class="mapwrap" id="mapwrap">
+          <div id="map" class="map" aria-label="Interaktive Karte">
+            <div id="vectorMap" aria-label="Interaktive Karte"></div>
+            <div class="markers" id="markers"></div>
+          </div>
+          <div class="mapstate" id="mapstate">LIFEFLOW · KARTE</div>
+          <div class="map-tools">
+            <button
+              class="square"
+              id="searchToggle"
+              aria-label="Adresssuche"
+            ></button
+            ><button
+              class="square"
+              id="filterToggle"
+              aria-label="Orte filtern"
+            ></button
+            ><button class="square" id="gps" aria-label="Mein Standort"></button
+            ><button class="square" id="plus" aria-label="Vergrößern">+</button
+            ><button class="square" id="minus" aria-label="Verkleinern">
+              −
+            </button>
+          </div>
+          <form class="searchbar hidden" id="searchForm">
+            <input
+              id="searchInput"
+              maxlength="120"
+              placeholder="Adresse, Geschäft, Ort …"
+              aria-label="Adresse oder Ort"
+              autocomplete="off"
+            />
+          </form>
+          <div class="mapstatus" id="mapstatus">
+            Kartendaten werden geladen …
+          </div>
+          <div class="attribution">
+            ©
+            <a
+              href="https://www.openstreetmap.org/copyright"
+              target="_blank"
+              rel="noopener"
+              >OpenStreetMap</a
+            >
+            ·
+            <span id="provider"
+              ><a href="https://openfreemap.org" target="_blank" rel="noopener"
+                >OpenFreeMap</a
+              >
+              · © OpenMapTiles</span
+            >
+          </div>
+        </div>
+        <div class="results hidden" id="results"></div>
+        <div class="filterbox hidden" id="filterbox">
+          <h3>Kartenpunkte anzeigen</h3>
+          <div class="filters" id="filters"></div>
+          <div class="note" style="margin-bottom: 0">
+            Orte werden automatisch im sichtbaren Kartenausschnitt geladen.
+          </div>
+        </div>
+        <section id="sheet" class="sheet"></section>
+        <section id="page" class="page hidden"></section>
+      </div>
+      <nav id="nav" class="nav"></nav>
+      <div id="toast" class="toast hidden" role="status"></div>
+    </div>
+    <script type="module" src="app.js"></script>
+  </body>
+</html>

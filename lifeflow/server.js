@@ -1,0 +1,153 @@
+import { createServer } from 'node:http';
+import { readFile } from 'node:fs/promises';
+import { readFileSync } from 'node:fs';
+import { config } from './settings.js';
+import { authLimit, changePassword, createSession, hasUsers, HttpError, invite, login, logout,
+  publicUser, rateLimit, redeem, sessionUser, setup } from './auth.js';
+import { createMission, listMissions, removeMission, updateMission } from './missions.js';
+import { geocode, visiblePlaces } from './providers.js';
+
+const {version} = JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf8'));
+const staticFiles = new Map([
+  ['/', ['index.html', 'text/html; charset=utf-8']],
+  ['/app.js', ['app.js', 'text/javascript; charset=utf-8']],
+  ['/api-client.js', ['api-client.js', 'text/javascript; charset=utf-8']],
+  ['/categories.js', ['categories.js', 'text/javascript; charset=utf-8']],
+  ['/app.css', ['app.css', 'text/css; charset=utf-8']],
+  ['/maplibre.css', ['vendor/maplibre-gl.css', 'text/css']],
+  ['/maplibre.js', ['vendor/maplibre-gl.js', 'text/javascript']],
+  ['/manifest.webmanifest', ['manifest.webmanifest', 'application/manifest+json']],
+  ['/sw.js', ['sw.js', 'text/javascript; charset=utf-8']],
+  ...[192, 512].map(size => ['/icon-' + size + '.png', ['icon-' + size + '.png', 'image/png']]),
+]);
+const fileCache = new Map();
+const log = (level, message) => {
+  const ranks = {info: 0, warn: 1, error: 2};
+  if (ranks[level] >= ranks[config.logLevel]) console[level]('[LifeFlow] ' + message);
+};
+
+function json(res, body, status = 200) {
+  res.writeHead(status, {'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store'});
+  res.end(JSON.stringify(body));
+}
+
+async function body(req) {
+  if (!/^application\/json(?:;|$)/i.test(req.headers['content-type'] || '')) {
+    throw new HttpError(415, 'JSON-Anfrage erforderlich.');
+  }
+  if (Number(req.headers['content-length'] || 0) > 8192) throw new HttpError(413, 'Die Anfrage ist zu groß.');
+  const chunks = [];
+  let size = 0;
+  for await (const chunk of req.iterator({destroyOnReturn: false})) {
+    if ((size += chunk.length) > 8192) throw new HttpError(413, 'Die Anfrage ist zu groß.');
+    chunks.push(chunk);
+  }
+  try {
+    const data = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+    if (!data || typeof data !== 'object' || Array.isArray(data)) throw new Error();
+    return data;
+  } catch {
+    throw new HttpError(400, 'Ungültige JSON-Anfrage.');
+  }
+}
+
+async function api(req, res, path, search, secure) {
+  const method = req.method;
+  if (req.headers['x-lifeflow-request'] !== '1' || req.headers['sec-fetch-site'] === 'cross-site') {
+    throw new HttpError(403, 'Anfrage vom Browser verworfen.');
+  }
+  const user = sessionUser(req);
+
+  if (path === '/session' && method === 'GET') return json(res, {
+    user: publicUser(user), setupRequired: !hasUsers(), version, timezone: config.timezone,
+    mapStyle: config.mapStyle, fallbackStyle: config.fallbackStyle, overpassEnabled: Boolean(config.overpass),
+  });
+  if (method === 'POST' && ['/setup', '/login', '/redeem'].includes(path)) {
+    const input = await body(req);
+    authLimit(req, path, input.username);
+    const authenticated = await ({'/setup': setup, '/login': login, '/redeem': redeem})[path](input);
+    res.setHeader('Set-Cookie', createSession(authenticated, secure));
+    return json(res, {user: publicUser(authenticated)});
+  }
+  if (!user) throw new HttpError(401, 'Bitte melde dich erneut an.');
+  if (path === '/logout' && method === 'POST') {
+    res.setHeader('Set-Cookie', logout(req, secure));
+    return json(res, {});
+  }
+  if (path === '/invite' && method === 'POST') return json(res, {code: invite(user)});
+  if (path === '/password' && method === 'POST') {
+    authLimit(req, path, user.username);
+    await changePassword(user, await body(req));
+    res.setHeader('Set-Cookie', createSession(user, secure));
+    return json(res, {});
+  }
+  if (path === '/missions' && method === 'GET') return json(res, {missions: listMissions(user)});
+  if (path === '/missions' && method === 'POST') return json(res, {mission: createMission(user, await body(req))}, 201);
+  const match = path.match(/^\/missions\/([0-9a-f-]{36})$/);
+  if (match && method === 'PATCH') return json(res, {mission: updateMission(user, match[1], await body(req))});
+  if (match && method === 'DELETE') {
+    removeMission(user, match[1]);
+    return json(res, {});
+  }
+  if (method === 'GET' && ['/search', '/reverse', '/places'].includes(path)) {
+    rateLimit('places:' + user.id, 30, 60_000);
+    const places = path === '/places' ? await visiblePlaces(search) : await geocode(search, path === '/reverse');
+    return json(res, {places});
+  }
+  throw new HttpError(404, 'Unbekannter API-Pfad.');
+}
+
+async function handle(req, res, ingress) {
+  const url = new URL(req.url, 'http://lifeflow.invalid');
+  const prefix = ingress ? '' : config.basePath;
+  if (prefix && url.pathname === prefix) {
+    res.writeHead(308, {Location: prefix + '/'});
+    return res.end();
+  }
+  if (prefix && !url.pathname.startsWith(prefix + '/')) throw new HttpError(404, 'Nicht gefunden.');
+  const path = url.pathname.slice(prefix.length);
+  const apiPrefix = '/api/v1';
+  if (path === '/health' && req.method === 'GET') return json(res, {status: 'ok', version});
+  if (path.startsWith(apiPrefix + '/')) {
+    return api(req, res, path.slice(apiPrefix.length), url.searchParams, ingress ? config.ingressSecureCookie : Boolean(config.publicBase));
+  }
+  const file = staticFiles.get(path);
+  if (!file || !['GET', 'HEAD'].includes(req.method)) throw new HttpError(404, 'Nicht gefunden.');
+  if (!fileCache.has(path)) fileCache.set(path, await readFile(new URL('./public/' + file[0], import.meta.url)));
+  res.writeHead(200, {
+    'Content-Type': file[1],
+    'Cache-Control': path === '/' || path === '/sw.js' ? 'no-cache' : 'public, max-age=300',
+  });
+  res.end(req.method === 'HEAD' ? undefined : fileCache.get(path));
+}
+
+function listen(port, host, ingress) {
+  const server = createServer({requestTimeout: 25_000, headersTimeout: 10_000},
+    (req, res) => {
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+      res.setHeader('Referrer-Policy', 'same-origin');
+      res.setHeader('Permissions-Policy', 'geolocation=(self)');
+      const framePolicy = ingress ? "frame-ancestors 'self'" : "frame-ancestors 'none'";
+      res.setHeader('Content-Security-Policy', [
+        "default-src 'self'", "script-src 'self' 'wasm-unsafe-eval'",
+        "style-src 'self' 'unsafe-inline'", "worker-src 'self' blob:",
+        "img-src 'self' data: blob: https: http:", "connect-src 'self' https: http:",
+        "object-src 'none'", "base-uri 'none'", "form-action 'self'", framePolicy,
+      ].join('; '));
+      handle(req, res, ingress).catch(error => {
+        if (error.status === 429) res.setHeader('Retry-After', '60');
+        if (error.status === 502) log('warn', 'Externer Ortsanbieter vorübergehend nicht verfügbar.');
+        if (!error.status) log('error', error.name + ': interner Fehler.');
+        if (!res.headersSent) json(res, {error: error.status ? error.message : 'Interner Fehler.'}, error.status || 500);
+        else res.end();
+      });
+    });
+  server.listen(port, host, () => log('info', (ingress ? 'Ingress' : 'Weboberfläche') + ' lauscht auf Port ' + port));
+  server.on('error', error => {
+    log('error', 'Port ' + port + ': ' + (error.code || 'Serverstart fehlgeschlagen'));
+    process.exit(1);
+  });
+}
+
+if (config.supervisor) listen(config.ingressPort, '0.0.0.0', true);
+if (config.standalone) listen(config.port, config.host, false);

@@ -1,0 +1,30 @@
+# Abnahme LifeFlow 0.1.0
+
+| Bereich | Ergebnis |
+| --- | --- |
+| JavaScript-Syntax und `npm test` | 4 Tests bestanden. Darin enthalten sind Wortregeln und OSM-Tags, Navigation, Setup, einmalige Partner-Einladung, Rollen, getrennte Haushalte, Dublettenschutz, Datumsvalidierung, Statuswechsel, CSRF-Header, Passwort-Hashes, Cookie-Attribute, Logout, Login-Limits und Neustart. |
+| Ortsdienste in der API-Suite | Testserver prüft Photon-Namensregeln, sichtbaren Overpass-Ausschnitt, Koordinatenfilter, Cache und HTTP-429-Backoff. |
+| Chromium und echte Dienste | Zwei Browserkontexte erstellten und synchronisierten einen Auftrag. Photon lieferte eine Polytechnische Schule in Wien, deren Symbol bis zum abgeschlossenen Auftrag erhalten blieb. OpenFreeMap renderte die Karte während kontinuierlichen Ziehens. Getestet wurden 320×568, 375×667, 390×844, 430×932, 844×390 und Desktop. |
+| Ingress | Der Zwei-Konten-Ablauf lief über einen HTTPS-Testproxy mit verschachteltem Home-Assistant-Ingress-Pfad. |
+| Eigenständige PWA | Chromium hat das HTTPS-Präfix, Manifest, Service-Worker-Scope, Secure-Cookie, den Cache für statische Dateien und die Offline-Anzeige nach erneutem Laden geprüft. |
+| Container | amd64-Image gebaut. Health-Endpunkt, Kontoanlage, Neustart und erneute Anmeldung nach Wiederherstellung in ein separates Docker-Volume geprüft. |
+| Übersetzung von Ortsdaten | Photon lieferte reale BILLA-, Friseur- und Restauranttreffer in St. Pölten und die Polytechnische Schule mit `amenity=school` in Wien. Die öffentliche Overpass-Instanz wies Anfragen aus der Testumgebung ab. Der Standard nutzt die echten Vektorkacheln. Gezielte Overpass-Abfragen sind bei erlaubtem Anbieter konfigurierbar. |
+| HAOS und Mobilgeräte | Installation, Seitenleiste, Update im Supervisor und Installation auf einem echten iPhone oder Android-Gerät stehen zur Hardware-Abnahme aus. |
+
+## Reproduzieren
+
+```bash
+cd lifeflow
+find . -path './public/vendor' -prune -o -name '*.js' -print0 | xargs -0 -n 1 node --check
+npm test
+docker build --platform linux/amd64 -t lifeflow:0.1.0 .
+```
+
+Der Chromium-Test in `lifeflow/scripts/browser-check.cjs` benötigt Playwright, Chromium und eine frische Testdatenbank mit einem festgelegten Einrichtungscode. Er verwendet `LIFEFLOW_TEST_URL`, `LIFEFLOW_SETUP_CODE`, optional `CHROMIUM` für den Browser-Pfad und optional `HTTPS_PROXY` für externe Anbieter. Er legt Testkonten und einen Testauftrag an.
+
+## Abnahme auf Home Assistant
+
+1. App im Supervisor installieren, einen Einrichtungscode konfigurieren, starten und Ingress über **Weboberfläche öffnen** prüfen. Seitenleiste aktivieren und nach einem Neustart kontrollieren.
+2. Eigenständigen Port und HTTPS-Proxy aktivieren. Auf einem zweiten Gerät eine Einladung einlösen. Einen Auftrag erstellen und vom ersten Gerät abschließen.
+3. Auf Safari/iPhone und Chrome/Android die eigenständige URL installieren, aus dem App-Fenster anmelden und die Wiederöffnung sowie die Meldung bei Verbindungsverlust prüfen.
+4. App-Backup erstellen, eine tatsächlich neuere Version über den Supervisor installieren und den bestehenden Auftrag überprüfen. Nach einem Restore des Backups muss derselbe Account Zugriff auf den vorherigen Zustand haben.
