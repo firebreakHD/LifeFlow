@@ -1,4 +1,10 @@
-# Abnahme LifeFlow 0.1.0
+# LifeFlow prüfen
+
+## Startkorrektur 0.1.1
+
+Der Build von 0.1.0 mit `--build-arg BUILD_FROM=alpine:3.23` reproduzierte `node: not found` und Exit-Code 127. Mit demselben Build-Argument startete 0.1.1 auf amd64 mit einer eingebundenen `/data/options.json`. Health-Endpoint, Weboberfläche und Hauptkonto-Setup waren am Ingress-Port 8099 erreichbar. Alle vier automatisierten Tests liefen erfolgreich. Die Prüfung erfolgte im Docker-Testcontainer.
+
+## Abnahme 0.1.0
 
 | Bereich | Ergebnis |
 | --- | --- |

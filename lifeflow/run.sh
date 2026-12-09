@@ -6,4 +6,4 @@ if [ -f /data/options.json ]; then
 else
   export LIFEFLOW_HOST="${LIFEFLOW_HOST:-0.0.0.0}"
 fi
-exec node /app/server.js
+exec /usr/local/bin/node /app/server.js

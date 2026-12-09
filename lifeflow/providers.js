@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { config } from './settings.js';
 import { HttpError } from './auth.js';
 import { categoryForPlace, poiLabels } from './public/categories.js';
@@ -15,6 +16,7 @@ providerURL(config.fallbackStyle);
 const photon = providerURL(config.geocoder);
 const overpass = config.overpass ? providerURL(config.overpass) : null;
 
+const {version} = JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf8'));
 const ttl = 5 * 60_000;
 const caches = new Map();
 const inFlight = new Map();
@@ -62,7 +64,7 @@ async function remoteJSON(url, options = {}) {
       ...options,
       redirect: 'error',
       signal: AbortSignal.timeout(16_000),
-      headers: {'User-Agent': 'LifeFlow/0.1.0', 'Accept': 'application/json', ...options.headers},
+      headers: {'User-Agent': 'LifeFlow/' + version, 'Accept': 'application/json', ...options.headers},
     });
     if (response.status === 429) throw new HttpError(429, 'Der Ortsdienst meldet zu viele Anfragen.');
     if (!response.ok) throw new Error('Provider HTTP ' + response.status);

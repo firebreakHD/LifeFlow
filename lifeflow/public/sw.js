@@ -1,4 +1,4 @@
-const cacheName = 'lifeflow-static-0.1.0-' + self.registration.scope;
+const cacheName = 'lifeflow-static-0.1.1-' + self.registration.scope;
 const assets = ['./', 'app.css', 'app.js', 'api-client.js', 'categories.js', 'maplibre.css',
   'maplibre.js', 'manifest.webmanifest', 'icon-192.png', 'icon-512.png'];
 const publicUrls = new Set(assets.map(path => new URL(path, self.registration.scope).href));

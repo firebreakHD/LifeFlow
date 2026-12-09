@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.1
+
+- Korrigiert den Containerstart bei Home-Assistant-Builds mit vorgegebenem Basisimage. Das LifeFlow-Image liefert Node.js und SQLite mit.
+
 ## 0.1.0
 
 - Eigenständige LifeFlow-Web-App und Home-Assistant-Ingress.

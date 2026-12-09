@@ -17,9 +17,14 @@ jobs:
           node-version: '24.12.0'
       - run: find . -path './public/vendor' -prune -o -name '*.js' -print0 | xargs -0 -n 1 node --check
       - run: npm test
-      - run: docker build --platform linux/amd64 -t lifeflow:ci .
+      - name: Build mit Supervisor-Basisargument prüfen
+        run: docker build --platform linux/amd64 --build-arg BUILD_FROM=alpine:3.23 -t lifeflow:ci .
       - run: |
-          docker run -d --name lifeflow-ci -p 127.0.0.1:8100:8100 lifeflow:ci
-          curl --retry 8 --retry-connrefused --retry-delay 1 --fail http://127.0.0.1:8100/health
+          options_file="$(mktemp)"
+          chmod 644 "$options_file"
+          printf '%s\n' '{}' > "$options_file"
+          docker run -d --name lifeflow-ci -p 127.0.0.1:8099:8099 \
+            -v "$options_file:/data/options.json:ro" lifeflow:ci
+          curl --retry 8 --retry-connrefused --retry-delay 1 --fail http://127.0.0.1:8099/health
           docker logs lifeflow-ci
           docker rm -f lifeflow-ci
