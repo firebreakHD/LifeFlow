@@ -14,6 +14,7 @@ function providerURL(value) {
 providerURL(config.mapStyle);
 providerURL(config.fallbackStyle);
 const router = providerURL(config.routeService);
+const weatherService = 'https://api.open-meteo.com/v1/forecast';
 const photon = providerURL(config.geocoder);
 const overpass = config.overpass ? providerURL(config.overpass) : null;
 
@@ -182,10 +183,28 @@ export function approximateRoute(input) {
     const route = data.routes?.[0];
     const path = route?.geometry?.coordinates;
     if (data.code !== 'Ok' || !Number.isFinite(route?.distance) || route.distance < 0 ||
+        !Number.isFinite(route.duration) || route.duration < 0 ||
         !Array.isArray(path) || path.length < 2 || path.length > 10_000 ||
         !path.every(point => Array.isArray(point) && coordinates(point[1], point[0]))) {
       throw new HttpError(502, 'Keine Straßenroute verfügbar.');
     }
-    return {meters: route.distance, points: path};
+    return {meters: route.distance, seconds: route.duration, points: path};
+  });
+}
+
+
+export function mapWeather(params) {
+  const lat = numericCoord(params.get('lat')), lng = numericCoord(params.get('lng'));
+  if (!coordinates(lat, lng)) throw new HttpError(400, 'Ungültiger Kartenstandort.');
+  const latitude = lat.toFixed(1), longitude = lng.toFixed(1);
+  const url = new URL(weatherService);
+  url.search = new URLSearchParams({latitude, longitude, current: 'weather_code,is_day',
+    daily: 'sunrise,sunset', forecast_days: '1', timezone: 'auto', timeformat: 'unixtime'});
+  return cached('weather', latitude + ',' + longitude, 1000, async () => {
+    const data = await remoteJSON(url, {timeoutMs: 6500});
+    const code = data.current?.weather_code;
+    if (!Number.isInteger(code)) throw new HttpError(502, 'Wetterdaten nicht verfügbar.');
+    return {code, isDay: data.current.is_day === 1,
+      sunrise: data.daily?.sunrise?.[0] ?? null, sunset: data.daily?.sunset?.[0] ?? null};
   });
 }

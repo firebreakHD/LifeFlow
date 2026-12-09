@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.5.0
+
+- Breite PC-Ansicht mit Hauptmenü, Seitenleiste und großer Karte. Die Handyansicht bleibt kompakt.
+- Automatische Neonroute zum ausgewählten Auftrag mit ungefährer Entfernung und geschätzter Autofahrzeit. Die Route lässt sich in den Kontoeinstellungen abschalten.
+- Missionszeilen mit festen Bereichen für Ziel, Datum und Uhrzeit. Empfänger erscheinen erst bei mehreren Spielerkonten. Der Abschluss endet mit einer kurzen Animation.
+- Schwarzweiße 2D-Karte und 3D-Satellitenkarte mit Gelände. Automatisches Licht oder fest gewählter Tag beziehungsweise Nacht. Leichte Regen- und Schneeeffekte.
+- Einstellungen vertikal scrollbar ohne sichtbare Leiste und ohne Seitenzoom.
+
 ## 0.4.0
 
 - Pinke Neonroute mit ungefährer Entfernung. Bei Ausfall des Routendiensts bleibt eine gestrichelte, beschriftete Luftlinie sichtbar.

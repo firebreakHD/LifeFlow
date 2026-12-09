@@ -1922,3 +1922,132 @@ header {
   flex-wrap: wrap;
   justify-content: flex-end;
 }
+
+.page.settings-scroll {
+  overflow-y: auto;
+  overflow-x: hidden;
+  touch-action: pan-y;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+  padding-bottom: 20px;
+}
+#recipientSlot:empty {
+  display: none;
+}
+.map-settings .setting {
+  padding-top: 0;
+}
+.map-option-row {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+  gap: 6px;
+  margin-top: 8px;
+}
+.map-option-row button {
+  justify-content: center;
+  text-align: center;
+}
+.mission-card {
+  min-height: 99px;
+  grid-template-columns: 39px minmax(0, 1fr) max-content;
+}
+.mission-card .mission-copy {
+  grid-template-rows: 18px repeat(3, 14px);
+  gap: 3px;
+  align-items: center;
+}
+.mission-card .mission-card-place {
+  color: #e6d1e5;
+}
+.mission-card .mission-card-schedule {
+  color: #ffdda4;
+}
+.mission-card .mission-card-tags {
+  color: #d3b5d7;
+}
+.mission-card .mission-badge {
+  justify-content: center;
+  align-self: center;
+  min-height: 32px;
+  min-width: 76px;
+  padding: 5px 8px;
+  font-size: 11px;
+  border-radius: 999px;
+  color: #241722;
+  background: var(--state-color);
+  border-color: var(--state-color);
+}
+.map-weather {
+  display: none;
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+  z-index: 3;
+}
+.map-weather[data-weather="rain"],
+.map-weather[data-weather="snow"] {
+  display: block;
+}
+.map-weather[data-weather="rain"] {
+  background: #34426c16;
+}
+.map-weather[data-weather="snow"] {
+  background: #eaf5ff2c;
+}
+.map-weather i {
+  position: absolute;
+  top: -18px;
+  left: var(--column);
+  width: 1px;
+  height: 13px;
+  background: #d0e7f9;
+  opacity: 0.45;
+  animation: map-precipitation var(--speed) var(--delay) linear infinite;
+}
+.map-weather[data-weather="snow"] i {
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  background: #f5fbff;
+  opacity: 0.7;
+  animation-duration: calc(var(--speed) * 2.8);
+}
+@keyframes map-precipitation {
+  to { transform: translate(-28px, 100dvh); }
+}
+.weather-credit {
+  position: absolute;
+  right: 7px;
+  bottom: 17px;
+  z-index: 8;
+  color: #f1e7f0;
+  background: #291e35bb;
+  padding: 2px 4px;
+  border-radius: 4px;
+  font-size: 9px;
+}
+.weather-credit a { color: inherit; }
+.completion-toast {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: #e0ffef;
+  background: #224438;
+  border: 1px solid #86e8b3;
+  box-shadow: 0 0 18px #3acd8d51;
+  animation: mission-complete 210ms ease-out both;
+}
+@keyframes mission-complete {
+  from { opacity: 0; transform: translate(-50%, 8px) scale(0.94); }
+  to { opacity: 1; transform: translate(-50%, 0) scale(1); }
+}
+@media (max-width: 345px) {
+  .mission-card { grid-template-columns: 34px minmax(0, 1fr) max-content; gap: 6px; }
+  .mission-card .mission-badge { min-width: 0; padding: 4px 5px; font-size: 10px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .map-weather i { display: none; }
+  .completion-toast { animation: none; }
+}

@@ -96,24 +96,22 @@ const { chromium } = require("playwright");
     assert.match(await page.locator('[data-filter="food"]').textContent(), /Café.*Bäckerei/);
     await page.locator("#filterToggle").tap();
     await page.getByRole("button", { name: "Einstellungen" }).tap();
-    const panel = page.locator("#page .panel-viewport");
+    const panel = page.locator("#page.settings-scroll");
     const pageBox = await panel.boundingBox();
     const y = Math.round(pageBox.y + 110);
     await touch("touchStart", [[118, y], [195, y]]);
     await touch("touchMove", [[43, y + 32], [272, y - 25]]);
     await touch("touchEnd", []);
-    await touch("touchStart", [[182, y + 150]]);
-    await touch("touchMove", [[182, y + 40]]);
-    await touch("touchEnd", []);
-    await page.mouse.move(170, y);
-    await page.mouse.wheel(0, 300);
-    assert.equal(await panel.evaluate((element) => element.scrollTop), 0);
     assert.equal(await page.evaluate(() => visualViewport.scale), 1);
-    const next = page.locator("#page").getByRole("button", { name: "Nächster Abschnitt" });
-    if (await next.isVisible()) {
-      await next.click();
-      await page.waitForFunction(() => document.querySelector("#page .panel-viewport").scrollTop > 0);
+    assert.equal(await panel.locator(".panel-pager").count(), 0);
+    const yStart = Math.round(pageBox.y + pageBox.height - 70);
+    await touch("touchStart", [[181, yStart]]);
+    for (let distance = 25; distance <= 200; distance += 25) {
+      await touch("touchMove", [[181, yStart - distance]]);
     }
+    await touch("touchEnd", []);
+    await page.waitForFunction(() => document.querySelector(".settings-scroll").scrollTop > 0);
+    assert.equal(await panel.evaluate((element) => element.scrollLeft), 0);
 
     assert.deepEqual(errors, []);
     console.log("Mobiles GPS beim Start, Ziehen auf einem Symbol, Nachladen und Ausblenden am Rand, Karten-Pinch, feste Oberfläche und zusammengefasste Filter geprüft.");

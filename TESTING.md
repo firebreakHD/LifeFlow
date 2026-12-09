@@ -1,5 +1,12 @@
 # LifeFlow prüfen
 
+## PC-Ansicht und Kartenmodi in 0.5.0
+
+- Chromium am Handy und bei 1440 × 940 auf dem PC. Geprüft wurden automatische Autoroute mit ETA, Abschalten in den Einstellungen, gleichmäßige Missionszeilen und der kurze Abschluss ohne weitere Aktion.
+- Echtes vertikales Wischen in den Handy-Einstellungen. Seitenposition, horizontales Scrollen und Seitenzoom blieben gesperrt. Die Empfängerauswahl war im einzelnen Spielerkonto verborgen und bei zwei Spielerkonten verfügbar.
+- Echte Straßenroute mit Fahrzeit, eine Live-Wetterantwort und echte Satelliten- sowie Geländekacheln geprüft. Wetterarten und der Wechsel zwischen Tag und Nacht wurden mit Testwerten geprüft.
+- amd64-Docker-Build und Ingress-Teststart geprüft.
+
 ## Routen und Tagesaufträge in 0.4.0
 
 - API: Tagesaufträge je Datum eindeutig, gelöschter Tag bleibt gelöscht, Serien lassen sich stoppen, Checklisten starten neu und wiederholte Übermittlung erzeugt keine doppelte Meldung. Getestet mit der Home-Assistant-Zeitzone.

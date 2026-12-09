@@ -1,3 +1,4 @@
+import {configureBasemap, driveTime, resolveLighting, weatherKind} from "./map-presentation.js";
 import { api, requestId, routeURL } from "./api-client.js";
 import {
   categoryLabels as cats,
@@ -26,6 +27,9 @@ const paths = {
   pharmacy:
     '<rect x="3" y="3" width="18" height="18" rx="4"/><path d="M12 7v10M7 12h10"/>',
   search: '<circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 5 5"/>',
+  clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
+  sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2v3m0 14v3M2 12h3m14 0h3m-17-7 2 2m10 10 2 2M5 19l2-2M17 7l2-2"/>',
+  moon: '<path d="M20 15a9 9 0 0 1-11-11 9 9 0 1 0 11 11Z"/>',
   hourglass: '<path d="M5 3h14M5 21h14M7 3v3c0 3 2 4 5 6-3 2-5 3-5 6v3m10-18v3c0 3-2 4-5 6 3 2 5 3 5 6v3"/>',
   bell: '<path d="M18 8a6 6 0 0 0-12 0c0 7-2 7-2 9h16c0-2-2-2-2-9m-8 12a2 2 0 0 0 4 0"/>',
   filter:
@@ -79,6 +83,15 @@ function store(key, value) {
   } catch {}
 }
 
+const desktopLayout = matchMedia("(min-width: 1000px)");
+function mapVisible() {
+  return tab === "map" || desktopLayout.matches;
+}
+
+desktopLayout.addEventListener("change", () => {
+  if (account) render();
+});
+
 let quests = [],
   account = null,
   members = [],
@@ -110,7 +123,7 @@ let toastTimer,
 let unread = 0;
 function toast(t) {
   $("toast").textContent = t;
-  $("toast").classList.remove("hidden");
+  $("toast").classList.remove("hidden", "completion-toast");
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => $("toast").classList.add("hidden"), 3500);
 }
@@ -205,7 +218,7 @@ function scheduleMarkers() {
     });
 }
 function drawTiles() {
-  if (tab !== "map") return;
+  if (!mapVisible()) return;
   if (vectorReady) {
     let r = $("map").getBoundingClientRect(),
       size = r.width + "x" + r.height;
@@ -236,7 +249,8 @@ function fallbackMap() {
   statusText();
 }
 function startVector(style = preferredMapStyle(), useFallback = true) {
-  if (useFallback) mapAppearance = style;
+  const appearance = currentMapAppearance();
+  if (useFallback) mapAppearance = appearance.key;
   if (!window.maplibregl) return fallbackMap();
   function failed() {
     if (vectorReady) return;
@@ -253,6 +267,7 @@ function startVector(style = preferredMapStyle(), useFallback = true) {
       style,
       center: [mapCenter[1], mapCenter[0]],
       zoom: zoom - 1,
+      pitch: appearance.mode === "3d" ? 45 : 0,
       dragRotate: false,
       pitchWithRotate: false,
       touchPitch: false,
@@ -269,11 +284,7 @@ function startVector(style = preferredMapStyle(), useFallback = true) {
       vectorReady = true;
       // Markers stay clickable and share MapLibre's touch and wheel surface.
       vector.getCanvasContainer().append($("markers"));
-      for (const layer of vector.getStyle().layers) {
-        if (["poi", "park"].includes(layer["source-layer"])) {
-          vector.setLayoutProperty(layer.id, "visibility", "none");
-        }
-      }
+      configureBasemap(vector, appearance);
       vectorLoading = false;
       tilesOk = true;
       $("vectorMap").style.opacity = "1";
@@ -288,11 +299,14 @@ function startVector(style = preferredMapStyle(), useFallback = true) {
           source: "openmaptiles", "source-layer": "poi", paint: { "circle-opacity": 0 } });
       }
       applyNeonRoute();
+      applyWeatherEffects();
       syncCamera();
       markerDensityZoom = zoom;
       drawTiles();
+      frameSelectedRoute();
       schedulePlaces();
       scheduleLocality();
+      scheduleWeather();
       statusText();
     });
     vector.on("move", () => {
@@ -312,11 +326,12 @@ function startVector(style = preferredMapStyle(), useFallback = true) {
         markerDensityZoom = zoom;
         schedulePlaces();
         scheduleLocality();
+        scheduleWeather();
         statusText();
       }
     });
     vector.on("idle", () => {
-      if (vectorReady && tab === "map") {
+      if (vectorReady && mapVisible()) {
         readTilePlaces();
         scheduleLocality();
       }
@@ -389,7 +404,7 @@ function addMarker(p, type, selected, cb, position) {
   }
 }
 function drawMarkers() {
-  if (tab !== "map") return;
+  if (!mapVisible()) return;
   markerUsed = new Set();
   let count = 0;
   $("markers").classList.toggle("choosing", !!draft && role === "partner");
@@ -408,7 +423,8 @@ function drawMarkers() {
       )
         continue;
       const [worldX, worldY] = project(p.lat, p.lng, markerDensityZoom);
-      const cell = Math.floor(worldX / 38) + ":" + Math.floor(worldY / 38);
+      const spacing = desktopLayout.matches ? 57 : 38;
+      const cell = Math.floor(worldX / spacing) + ":" + Math.floor(worldY / spacing);
       if (used.has(cell) && focusPlace?.id !== p.id) continue;
       used.add(cell);
       addMarker(p, "poi", focusPlace?.id === p.id, () => selectPlace(p), [x, y]);
@@ -554,6 +570,7 @@ function refreshAddress() {
 const map = $("map");
 // Only the map processes wheel input. Touch outside the map uses taps and panel buttons.
 document.addEventListener("wheel", (event) => {
+  if (event.target.closest?.(".settings-scroll") && !event.ctrlKey && !event.metaKey) return;
   if (!map.contains(event.target) || !vectorReady && vectorLoading) event.preventDefault();
 }, { capture: true, passive: false });
 for (const type of ["gesturestart", "gesturechange"]) {
@@ -711,7 +728,7 @@ function routeDistanceText() {
   const number = new Intl.NumberFormat("de-AT", {maximumFractionDigits: 1});
   const distance = neonRoute.meters < 1000 ? number.format(Math.round(neonRoute.meters)) + " m"
     : number.format(neonRoute.meters / 1000) + " km";
-  return "ca. " + distance + " · " + (neonRoute.road ? "Straßenroute" : "Luftlinie");
+  return "ca. " + distance + " · " + (neonRoute.road ? driveTime(neonRoute.seconds) + " mit dem Auto" : "Luftlinie");
 }
 
 function routePreviewLabel(mission) {
@@ -729,6 +746,7 @@ function distanceBetween(from, to) {
 function clearNeonRoute() {
   if (!neonRoute) return;
   routeRequest++;
+  routeController?.abort();
   neonRoute = null;
   applyNeonRoute();
 }
@@ -742,42 +760,77 @@ function frameRoute(points) {
   vector.fitBounds(bounds, {padding: Math.min(42, Math.floor(Math.min(height, width) / 5)), maxZoom: 16, duration: 360});
 }
 
-async function toggleNeonRoute(mission) {
-  if (neonRoute?.id === mission.id) {
+let routeLocationMission;
+let routeController;
+function syncSelectedRoute() {
+  const mission = quests.find((item) => item.id === selection);
+  if (!mission || mission.status === "done" || settings.routeToGoal === false) {
+    routeLocationMission = null;
     clearNeonRoute();
-    renderSheet();
     return;
   }
-  if (!userPos) return toast("Gib zuerst deinen Standort über das Standort-Symbol frei.");
+  if (routeLocationMission !== mission.id) {
+    routeLocationMission = mission.id;
+    if ((!userPos || Date.now() - userPos.capturedAt > 30_000) && !$("gps").hasAttribute("aria-busy")) {
+      locatePlayer();
+    }
+  }
+  if (!userPos) return;
   const from = {lat: userPos.lat, lng: userPos.lng};
   const to = {lat: mission.lat, lng: mission.lng};
+  const key = [mission.id, from.lat.toFixed(4), from.lng.toFixed(4), to.lat, to.lng].join(":");
+  if (key === neonRoute?.key) return;
+  const firstFrame = neonRoute?.id !== mission.id;
+  clearNeonRoute();
   const request = ++routeRequest;
-  neonRoute = {id: mission.id, meters: distanceBetween(from, to), road: false,
+  neonRoute = {id: mission.id, key, meters: distanceBetween(from, to), road: false, needsFrame: firstFrame,
     points: [[from.lng, from.lat], [to.lng, to.lat]]};
   applyNeonRoute();
-  frameRoute(neonRoute.points);
-  renderSheet();
-  try {
-    const data = await api("route", {method: "POST", body: {from, to}});
+  frameSelectedRoute();
+  const controller = new AbortController();
+  routeController = controller;
+  api("route", {method: "POST", body: {from, to},
+    signal: AbortSignal.any([controller.signal, AbortSignal.timeout(10_000)])}).then((data) => {
     if (request !== routeRequest || selection !== mission.id) return;
-    neonRoute = {...data, id: mission.id, road: true};
+    neonRoute = {...neonRoute, ...data, road: true};
     applyNeonRoute();
-    if (tab === "map") frameRoute(neonRoute.points);
-    if (tab === "map") renderSheet();
-  } catch {
-    // Keep the visibly labeled straight-line estimate if the router is offline.
-  }
+    if (mapVisible()) renderSheet();
+  }).catch(() => {
+    // The fallback remains labeled as a straight-line distance.
+  });
+}
+
+function frameSelectedRoute() {
+  if (!vectorReady || !neonRoute?.needsFrame || !mapVisible()) return;
+  const current = neonRoute;
+  current.needsFrame = false;
+  requestAnimationFrame(() => {
+    if (neonRoute?.key === current.key && mapVisible()) frameRoute(neonRoute.points);
+  });
+}
+
+let weather;
+let weatherKey = "";
+let weatherTimer;
+let weatherFetchedAt = 0;
+const weatherField = $("mapWeather");
+weatherField.innerHTML = Array.from({length: 12}, (_, i) =>
+  `<i style="--column:${(i * 37 + 8) % 100}%;--delay:-${(i * 0.39).toFixed(2)}s;--speed:${1.7 + i % 4 * 0.6}s"></i>`).join("");
+
+function currentMapAppearance() {
+  const mode = settings.mapMode === "3d" ? "3d" : "2d";
+  const light = resolveLighting(settings.mapLighting, weather);
+  return {mode, light, key: mode + ":" + light};
 }
 
 function preferredMapStyle() {
-  if (settings.mapAppearance === "night") return appConfig.nightStyle;
-  if (settings.mapAppearance === "color") return appConfig.fallbackStyle;
-  return appConfig.mapStyle;
+  return currentMapAppearance().light === "night" ? appConfig.nightStyle : appConfig.mapStyle;
 }
 
 function applyMapAppearance() {
-  const preferred = preferredMapStyle();
-  if (mapAppearance === preferred || (!vector && vectorLoading)) return;
+  if (!appConfig || !mapVisible()) return;
+  const {key} = currentMapAppearance();
+  if (mapAppearance === key || (!vector && vectorLoading)) return;
   clearTimeout(vectorTimeout);
   vectorReady = false;
   vectorLoading = true;
@@ -790,6 +843,45 @@ function applyMapAppearance() {
   vector = null;
   startVector();
 }
+
+function applyWeatherEffects() {
+  const kind = weatherKind(weather?.code);
+  weatherField.dataset.weather = kind;
+  $("weatherCredit").classList.toggle("hidden", !weather);
+  if (vectorReady && vector.getLayer("lifeflow-imagery")) {
+    vector.setPaintProperty("lifeflow-imagery", "raster-saturation",
+      kind === "snow" ? -0.65 : currentMapAppearance().light === "night" ? -0.32 : 0);
+  }
+}
+
+function scheduleWeather() {
+  if (!account || !mapVisible()) return;
+  const [lat, lng] = mapCenter;
+  const key = lat.toFixed(1) + "," + lng.toFixed(1);
+  if (key === weatherKey && Date.now() - weatherFetchedAt < 12 * 60_000) return;
+  clearTimeout(weatherTimer);
+  weatherTimer = setTimeout(async () => {
+    weatherKey = key;
+    weatherFetchedAt = Date.now();
+    const owner = account?.id;
+    try {
+      const current = await api("weather?" + new URLSearchParams({lat: lat.toFixed(1), lng: lng.toFixed(1)}));
+      if (weatherKey !== key || account?.id !== owner) return;
+      weather = current;
+    } catch {
+      if (weatherKey !== key || account?.id !== owner) return;
+      weather = undefined;
+    }
+    applyMapAppearance();
+    applyWeatherEffects();
+  }, 420);
+}
+
+setInterval(() => {
+  if (!account || !mapVisible()) return;
+  applyMapAppearance();
+  scheduleWeather();
+}, 60_000);
 
 function openRoute(p) {
   window.open(
@@ -894,7 +986,7 @@ function confirmMissionAction(title, message, actionLabel, onConfirm) {
 }
 
 function renderSheet() {
-  if (neonRoute && neonRoute.id !== selection) clearNeonRoute();
+  if (mapVisible()) syncSelectedRoute();
   const sheet = $("sheet");
   const key = draft ? (draft.id || "draft") : selection || focusPlace?.id || "";
   const previous = sheet.dataset.panelKey === key ? sheet.querySelector(".panel-viewport")?.scrollTop || 0 : 0;
@@ -909,15 +1001,13 @@ function renderSheet() {
 function renderSheetContent() {
   closePicker();
   let s = $("sheet");
-  if (tab !== "map") {
+  if (!mapVisible()) {
     s.innerHTML = "";
     return;
   }
   let q = quests.find((q) => q.id === selection);
   if (draft && role === "partner") {
-    const recipient = draft.id
-      ? `<div class="recipient-fixed">Für <strong>${E(draft.recipient_name || "zugewiesenes Konto")}</strong></div>`
-      : `<div class="recipient-field"><label for="recipientId">Für Spieler</label><select id="recipientId" name="recipientId" required>${recipientOptions()}</select></div>`;
+    const recipient = '<div id="recipientSlot"></div>';
     s.innerHTML = `<div class="handle"></div><div class="sheet-head"><h2>${draft.id ? "Mission bearbeiten" : "Neue Mission"}</h2><button class="x" id="closeSheet" aria-label="Abbrechen">${ico("close")}</button></div><form class="form" id="missionForm">${recipient}<div class="selection"><span id="draftSymbol">${ico(draftIcon())}</span><span id="addressPreview">${draft.lat === null ? "Ort auf Karte wählen oder Adresse suchen" : E(settings.showAddress ? "Standort ausgewählt" : draft.address)}</span></div>${settings.showAddress ? `<input id="addressField" disabled aria-label="Ausgewählter Ort" value="${E(draft.address)}" placeholder="Noch kein Ort ausgewählt">` : ""}<div><label for="title">Was soll erledigt werden? *</label><input id="title" name="title" required maxlength="80" placeholder="z. B. Kaffee holen" value="${E(draft.title)}"></div><div class="split"><div class="picker-field"><label for="date">Datum <span class="optional">optional</span></label><div class="fieldwrap"><input id="date" name="date" type="text" inputmode="numeric" placeholder="TT.MM.JJJJ" maxlength="10" autocomplete="off" value="${E(dateDisplay(draft.date))}"><span class="fieldicon" id="dateIcon">${calendarIcon}</span></div></div><div class="picker-field"><label for="time">Uhrzeit / Beginn <span class="optional">optional</span></label><div class="fieldwrap"><input id="time" name="time" type="text" inputmode="numeric" placeholder="HH:MM" maxlength="5" autocomplete="off" value="${E(draft.time)}"><span class="fieldicon" id="timeIcon">${clockIcon}</span></div></div></div><div><label for="description">Beschreibung <span class="optional">optional</span></label><textarea id="description" name="description" maxlength="500" rows="1" placeholder="Zusätzliche Infos …">${E(draft.description)}</textarea></div>
       <div class="mission-options"><div><label for="windowEnd">Bis <span class="optional">optional</span></label><input id="windowEnd" name="window_end" maxlength="5" inputmode="numeric" placeholder="HH:MM" value="${E(draft.window_end || "")}"></div>
       ${draft.id ? (draft.daily_root === draft.id && draft.daily_enabled ? '<p class="note">Änderungen an dieser Vorlage gelten auch für künftige Tage.</p>' : "") :
@@ -925,7 +1015,7 @@ function renderSheetContent() {
       <div class="checklist-editor"><div class="checklist-editor-head"><strong>Checkliste</strong>
       <button id="addChecklistStep" type="button" class="secondary" aria-label="Checklistenpunkt hinzufügen">${ico("plus")} Punkt</button></div><div id="checklistEditor"></div></div>
       <button class="primary" type="submit">${ico("plus")} ${draft.id ? "Änderungen speichern" : "Mission hinzufügen"}</button></form>`;
-    if ($("recipientId")) $("recipientId").value = draft.recipientId;
+    updateDraftRecipient();
     $("closeSheet").onclick = () => {
       draft = null;
       focusPlace = null;
@@ -968,6 +1058,7 @@ function renderSheetContent() {
     $("missionForm").onsubmit = (e) => {
       e.preventDefault();
       if (!draft.title.trim()) return toast("Bitte einen Auftrag eingeben.");
+      if (!draft.id && !draft.recipientId) return toast("Wähle ein verfügbares Spielerkonto.");
       if (draft.lat === null) return toast("Bitte zuerst einen Ort auswählen.");
       let d = parseDate($("date").value),
         t = parseTime($("time").value);
@@ -986,16 +1077,16 @@ function renderSheetContent() {
     return;
   }
   if (q) {
-    const canPlay = role === "player" && q.recipient_id === account.id;
-    const canEdit = role === "partner" && q.creator_id === account.id;
+    const canPlay = role === "player" && q.recipient_id === account.id && q.status !== "done";
+    const canEdit = role === "partner" && q.creator_id === account.id && q.status !== "done";
     const actions = canPlay
-      ? `<button class="primary" id="progress" ${q.status === "active" && q.checklist.some((step) => !step.checked) ? "disabled" : ""}>${ico(q.status === "open" ? "play" : q.status === "active" ? "check" : "plus")} ${q.status === "open" ? "Mission annehmen" : q.status === "active" ? "Abschließen" : "Wieder öffnen"}</button>`
+      ? `<button class="primary" id="progress" ${q.status === "active" && q.checklist.some((step) => !step.checked) ? "disabled" : ""}>${ico(q.status === "open" ? "play" : "check")} ${q.status === "open" ? "Mission annehmen" : "Abschließen"}</button>`
       : canEdit ? `<button class="primary" id="editMission">${ico("list")} Bearbeiten</button><button class="secondary" id="deleteMission">Löschen</button>` : "";
     s.innerHTML = `<div class="handle"></div><div class="missionline"><div class="missionico">${ico(placeIcon(q.cat))}</div><div class="copy"><div class="reward">${status(q).toUpperCase()} · ${E(cats[displayCategory(q.cat)] || "Mission")}</div><h2>${E(q.title)}</h2></div><button class="x" id="closeSheet" aria-label="Schließen">${ico("close")}</button></div><p class="sub">${ico("pin")} ${E(q.address || "Kartenpunkt")}${fmt(q) ? " · " + E(fmt(q)) : ""}</p>${q.description ? `<p class="sub">${E(q.description)}</p>` : ""}${q.daily_root ? '<span class="daily-badge">Tagesauftrag</span>' : ""}
     ${missionWindow(q)}${routePreviewLabel(q)}${missionChecklist(q, canPlay)}
-    <div class="actions">${actions}<button class="secondary" id="neonToggle">${ico("nav")} ${neonRoute?.id === q.id ? "Linie aus" : "Neonroute"}</button>
-    <button class="secondary" id="route">Navigation</button>
-    ${canEdit && q.daily_enabled ? '<button class="secondary" id="stopDaily">Serie stoppen</button>' : ""}</div>`;
+    ${q.status === "done" ? "" : `<div class="actions">${actions}
+      <button class="secondary" id="route">Navigation</button>
+      ${canEdit && q.daily_enabled ? '<button class="secondary" id="stopDaily">Serie stoppen</button>' : ""}</div>`}`;
     $("closeSheet").onclick = () => {
       selection = null;
       renderSheet();
@@ -1003,8 +1094,7 @@ function renderSheetContent() {
     };
     if ($("progress"))
       $("progress").onclick = () => progressMission(q, $("progress"));
-    $("neonToggle").onclick = () => toggleNeonRoute(q);
-    $("route").onclick = () => openRoute(q);
+    if ($("route")) $("route").onclick = () => openRoute(q);
     if ($("stopDaily")) $("stopDaily").onclick = () => {
       confirmMissionAction("Tagesaufträge stoppen", "Bestehende Aufträge bleiben erhalten.",
         "Serie stoppen", () => { if ($("stopDaily")) stopMissionSeries(q, $("stopDaily")); });
@@ -1043,7 +1133,7 @@ let listPage = 0;
 function renderPage() {
   let p = $("page");
   p.panelPaging?.disconnect();
-  p.classList.remove("paged-panel");
+  p.classList.remove("paged-panel", "settings-scroll");
   if (tab === "notifications") {
     renderInbox(p);
     return;
@@ -1052,7 +1142,7 @@ function renderPage() {
     const visible = quests.filter((mission) => !settings.hideDaily || !mission.daily_root);
     const ordered = [...visible.filter((mission) => mission.status === "active"),
       ...visible.filter((mission) => mission.status !== "active")];
-    const size = Math.max(1, Math.floor((p.clientHeight - 165) / 88));
+    const size = Math.max(1, Math.floor((p.clientHeight - 165) / 108));
     const pages = Math.max(1, Math.ceil(ordered.length / size));
     listPage = Math.min(listPage, pages - 1);
     const items = ordered.slice(listPage * size, (listPage + 1) * size);
@@ -1063,16 +1153,18 @@ function renderPage() {
       previousGroup = group;
       const badge = mission.status === "done" ? "Erledigt" : mission.status === "active" ? "Angenommen" : "Offen";
       const done = mission.checklist.filter((step) => step.checked).length;
-      const metadata = [
-        mission.recipient_name ? "Für " + E(mission.recipient_name) : "",
-        mission.daily_root ? "Tagesauftrag · " + E(dateDisplay(mission.daily_day)) : "",
-        mission.checklist.length ? `${ico("list")} ${done}/${mission.checklist.length}` : "",
-      ].filter(Boolean).join(" · ");
-      return `${heading}<button class="item mission-card mission-${mission.status}" data-q="${E(mission.id)}">
+      const date = mission.date ? dateDisplay(mission.date) : "";
+      const time = [mission.time, mission.window_end].filter(Boolean).join("–");
+      const deadline = [date, time].filter(Boolean).join(" · ");
+      const recipient = teamHasMultiplePlayers() && mission.recipient_name ? "Für " + E(mission.recipient_name) : "";
+      const tags = [mission.daily_root ? "Tagesauftrag" : "",
+        mission.checklist.length ? `${ico("list")} ${done}/${mission.checklist.length}` : "", recipient].filter(Boolean);
+      return `${heading}<button class="item mission-card mission-${mission.status}" data-q="${E(mission.id)}" aria-current="${mission.id === selection}">
         <span class="missionico">${ico(placeIcon(mission.cat))}</span>
         <span class="mission-copy"><strong>${E(mission.title)}</strong>
-        <small>${ico("pin")} ${E(mission.address || "Ort auf der Karte")}</small>
-        ${metadata ? `<small>${metadata}</small>` : ""}${missionWindow(mission)}</span>
+          <small class="mission-card-place">${ico("pin")} ${E(mission.address || "Ort auf der Karte")}</small>
+          <small class="mission-card-schedule">${deadline ? ico("hourglass") + " " + E(deadline) : ""}</small>
+          <small class="mission-card-tags">${tags.join(" · ")}</small></span>
         <span class="mission-badge">${ico(mission.status === "done" ? "check" : mission.status === "active" ? "play" : "list")}${badge}</span>
       </button>`;
     }).join("");
@@ -1098,27 +1190,28 @@ function renderPage() {
         selection = mission.id;
         draft = null;
         focusPlace = null;
-        tab = "map";
+        if (!desktopLayout.matches) tab = "map";
         render();
-        requestAnimationFrame(() => setView(mission.lat, mission.lng, 16));
+        if (!neonRoute) requestAnimationFrame(() => { if (!neonRoute) setView(mission.lat, mission.lng, 16); });
       };
     });
     paginatePanel(p);
     refreshWindows();
     return;
   }
+  p.classList.add("settings-scroll");
   renderSettings(p);
-  paginatePanel(p);
 }
 function render() {
   closePicker();
   const isMap = tab === "map";
   $("heading").innerHTML =
-    `<b>${role === "player" ? "Spieler" : "Partner"}</b> / ${tab === "map" ? (role === "player" ? "Deine Missionen" : "Mission Control") : tab === "list" ? "Missionen" : tab === "notifications" ? "Meldungen" : "Einstellungen"}`;
+    `<b>${role === "player" ? "Spieler" : "Partner"}</b>${desktopLayout.matches ? "" : " / " + (tab === "map" ? (role === "player" ? "Deine Missionen" : "Mission Control") : tab === "list" ? "Missionen" : tab === "notifications" ? "Meldungen" : "Einstellungen")}`;
   $("headingInfo").textContent =
     quests.filter((q) => q.status !== "done").length + " OFFEN";
-  $("mapwrap").classList.toggle("hidden", !isMap);
-  $("sheet").classList.toggle("hidden", !isMap);
+  $("workspace").dataset.view = tab;
+  $("mapwrap").classList.toggle("hidden", !mapVisible());
+  $("sheet").classList.toggle("hidden", !mapVisible());
   $("page").classList.toggle("hidden", isMap);
   $("nav").innerHTML = [
     ["map", "map", "Karte"],
@@ -1143,17 +1236,16 @@ function render() {
           render();
         }),
     );
-  if (isMap) {
+  if (mapVisible()) {
     applyMapAppearance();
     renderSheet();
     requestAnimationFrame(() => {
       drawTiles();
       schedulePlaces();
+      scheduleWeather();
     });
-  } else {
-    cancelPlaces();
-    renderPage();
-  }
+  } else cancelPlaces();
+  if (!isMap) renderPage();
 }
 
 for (let [id, i] of [
@@ -1184,11 +1276,12 @@ function locatePlayer(manual = false) {
     ({ coords }) => {
       if (request !== locationRequest) return;
       finish();
-      userPos = { lat: coords.latitude, lng: coords.longitude, heading: coords.heading };
+      userPos = { lat: coords.latitude, lng: coords.longitude, heading: coords.heading, capturedAt: Date.now() };
       button.title = "Zum eigenen Standort";
       button.classList.add("located");
       if (manual || !cameraTouched) setView(userPos.lat, userPos.lng, 16);
       scheduleMarkers();
+      if (mapVisible() && selection) renderSheet();
     },
     (error) => {
       if (request !== locationRequest) return;
@@ -1356,7 +1449,7 @@ function localityFromTiles() {
 }
 
 function scheduleLocality() {
-  if (tab !== "map") return;
+  if (!mapVisible()) return;
   const [lat, lon] = mapCenter;
   const key = lat.toFixed(3) + "," + lon.toFixed(3);
   if (zoom < 10) {
@@ -1501,13 +1594,17 @@ let placesTimer = 0,
 const liveCache = new Map();
 function viewport(buffer = 0) {
   const r = map.getBoundingClientRect();
-  const nw = screenToPoint(-r.width * buffer, -r.height * buffer);
-  const se = screenToPoint(r.width * (1 + buffer), r.height * (1 + buffer));
+  const left = -r.width * buffer, right = r.width * (1 + buffer);
+  const top = -r.height * buffer, bottom = r.height * (1 + buffer);
+  const points = [screenToPoint(left, top), screenToPoint(right, top),
+    screenToPoint(right, bottom), screenToPoint(left, bottom)];
+  const relative = points.map((point) => ((point[1] - mapCenter[1] + 540) % 360) - 180);
+  const wrap = (lng) => ((lng + 540) % 360) - 180;
   return {
-    south: Math.min(nw[0], se[0]),
-    west: nw[1],
-    north: Math.max(nw[0], se[0]),
-    east: se[1],
+    south: Math.min(...points.map((point) => point[0])),
+    west: wrap(mapCenter[1] + Math.min(...relative)),
+    north: Math.max(...points.map((point) => point[0])),
+    east: wrap(mapCenter[1] + Math.max(...relative)),
     width: r.width,
     height: r.height,
   };
@@ -1529,7 +1626,7 @@ function placeRank(place) {
 }
 
 function mergePlaces() {
-  if (tab !== "map") return;
+  if (!mapVisible()) return;
   let b = viewport(0.35),
     out = [],
     keys = new Set();
@@ -1549,7 +1646,7 @@ function mergePlaces() {
   statusText();
 }
 function readTilePlaces() {
-  if (!vectorReady || zoom < minPoiZoom || tab !== "map") return;
+  if (!vectorReady || zoom < minPoiZoom || !mapVisible()) return;
   let b = viewport(0.35),
     out = [],
     seen = new Set();
@@ -1589,7 +1686,7 @@ function cancelPlaces() {
 function schedulePlaces() {
   if (
     !appConfig ||
-    tab !== "map" ||
+    !mapVisible() ||
     vectorLoading ||
     (vectorReady && vector.isMoving())
   )
@@ -1634,7 +1731,7 @@ function schedulePlaces() {
   );
 }
 async function loadPlaces(box, generation) {
-  if (generation !== poiGeneration || tab !== "map" || zoom < minPoiZoom || !showPOIs)
+  if (generation !== poiGeneration || !mapVisible() || zoom < minPoiZoom || !showPOIs)
     return;
   lastLive = Date.now();
   const controller = new AbortController();
@@ -1875,10 +1972,11 @@ function updateMissionList(changed = false) {
   if (selection && !quests.some((q) => q.id === selection)) selection = null;
   $("headingInfo").textContent =
     quests.filter((q) => q.status !== "done").length + " OFFEN";
-  if (tab === "map") {
+  if (mapVisible()) {
     if (!draft && (selection || changed)) renderSheet();
     drawMarkers();
-  } else if (tab === "list") renderPage();
+  }
+  if (tab === "list") renderPage();
 }
 
 function recipientOptions() {
@@ -1892,6 +1990,29 @@ function teamRoster() {
     <span>${member.role === "player" ? "Spieler" : "Partner"}</span></li>`).join("");
 }
 
+function teamHasMultiplePlayers() {
+  return members.filter((member) => member.role === "player").length > 1;
+}
+
+function updateDraftRecipient() {
+  const slot = $("recipientSlot");
+  if (!slot || !draft) return;
+  if (draft.id) {
+    slot.innerHTML = teamHasMultiplePlayers()
+      ? `<div class="recipient-fixed">Für <strong>${E(draft.recipient_name || "zugewiesenes Konto")}</strong></div>` : "";
+    return;
+  }
+  const eligible = eligiblePlayers();
+  if (eligible.length <= 1) {
+    draft.recipientId = eligible[0]?.id || "";
+    slot.innerHTML = "";
+    return;
+  }
+  if (!eligible.some((member) => member.id === draft.recipientId)) draft.recipientId = "";
+  slot.innerHTML = `<div class="recipient-field"><label for="recipientId">Für Spieler</label><select id="recipientId" name="recipientId" required>${recipientOptions()}</select></div>`;
+  $("recipientId").value = draft.recipientId;
+}
+
 function readTeam(data) {
   const roleChanged = data.user.role !== role;
   const membersChanged = JSON.stringify(data.members) !== JSON.stringify(members);
@@ -1903,13 +2024,9 @@ function readTeam(data) {
     render();
   } else if (membersChanged) {
     if ($("teamRoster")) $("teamRoster").innerHTML = teamRoster();
-    if ($("recipientId")) {
-      $("recipientId").innerHTML = recipientOptions();
-      if (!eligiblePlayers().some((member) => member.id === draft.recipientId)) {
-        draft.recipientId = eligiblePlayers().length === 1 ? eligiblePlayers()[0].id : "";
-      }
-      $("recipientId").value = draft.recipientId;
-    } else if (tab === "map" && !draft) renderSheet();
+    if ($("recipientSlot")) updateDraftRecipient();
+    else if (mapVisible() && !draft) renderSheet();
+    if (tab === "list") renderPage();
   }
 }
 
@@ -2039,7 +2156,12 @@ function progressMission(mission, button) {
       body: { status: next, updatedAt: mission.updated_at },
     });
     applyMission(data.mission);
-    if (next === "done" && neonRoute?.id === mission.id) clearNeonRoute();
+    if (next === "done") {
+      clearNeonRoute();
+      selection = null;
+      announceCompletion();
+      return;
+    }
     toast(
       {
         done: "Mission erfüllt",
@@ -2048,6 +2170,18 @@ function progressMission(mission, button) {
       }[next],
     );
   });
+}
+
+function announceCompletion() {
+  toast("Abgeschlossen");
+  const notice = $("toast");
+  notice.innerHTML = ico("check") + "<span>Abgeschlossen</span>";
+  notice.classList.add("completion-toast");
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => {
+    notice.classList.add("hidden");
+    notice.classList.remove("completion-toast");
+  }, 1600);
 }
 
 function deleteMission(mission, button) {
@@ -2160,7 +2294,7 @@ function renderInbox(page) {
       focusPlace = null;
       tab = "map";
       render();
-      requestAnimationFrame(() => setView(mission.lat, mission.lng, 16));
+      if (!neonRoute) requestAnimationFrame(() => { if (!neonRoute) setView(mission.lat, mission.lng, 16); });
     };
   });
   if ($("retryInbox")) $("retryInbox").onclick = () => loadInbox();
@@ -2267,8 +2401,16 @@ function renderSettings(page) {
     <input id="showAddress" type="checkbox" ${settings.showAddress ? "checked" : ""}></div>
     <div class="setting"><label for="showPOIs">Kartenorte anzeigen</label>
     <input id="showPOIs" type="checkbox" ${showPOIs ? "checked" : ""}></div>
-    <div class="setting"><label for="mapAppearance">Kartenstil</label><select id="mapAppearance">
-    <option value="classic">Klassisch hell</option><option value="color">Farbig · 2D</option><option value="night">Nacht · 2D</option></select></div>
+    <section class="team-panel map-settings"><h3>Karte</h3>
+      <div class="setting"><label for="routeToGoal">Route zum Ziel anzeigen</label>
+      <input id="routeToGoal" type="checkbox" ${settings.routeToGoal !== false ? "checked" : ""}></div>
+      <div class="map-option-row" role="group" aria-label="Kartenmodus">
+        ${[["2d","2D · Schwarzweiß"],["3d","3D · Satellit"]].map(([value,label]) =>
+          `<button type="button" class="filter-chip" data-map-mode="${value}" aria-pressed="${currentMapAppearance().mode === value}">${ico("map")} ${label}</button>`).join("")}</div>
+      <div class="map-option-row" role="group" aria-label="Kartenbeleuchtung">
+        ${[["auto","Automatisch","clock"],["day","Tag","sun"],["night","Nacht","moon"]].map(([value,label,icon]) =>
+          `<button type="button" class="filter-chip" data-map-light="${value}" aria-pressed="${(settings.mapLighting || "auto") === value}">${ico(icon)} ${label}</button>`).join("")}</div>
+    </section>
     <div class="setting"><label for="showCompleted">Erledigte Ziele auf der Karte</label><input type="checkbox" id="showCompleted" ${settings.showCompleted ? "checked" : ""}></div>
     <div class="setting"><label for="providerChoice">Navigation</label><select id="providerChoice">
     <option value="auto">Automatisch</option><option value="apple">Apple Maps</option>
@@ -2318,12 +2460,20 @@ function renderSettings(page) {
     showPOIs = e.target.checked;
     store("showPOIs", showPOIs);
   };
-  const appearance = $("mapAppearance");
-  appearance.value = settings.mapAppearance || "classic";
-  appearance.onchange = () => {
-    settings.mapAppearance = appearance.value;
-    store("settings", settings);
+  $("routeToGoal").onchange = (event) => {
+    settings.routeToGoal = event.target.checked;
+    saveMapPreferences();
+    if (!settings.routeToGoal) clearNeonRoute();
   };
+  page.querySelectorAll("[data-map-mode], [data-map-light]").forEach((button) => {
+    button.onclick = () => {
+      const mode = button.dataset.mapMode;
+      if (mode) settings.mapMode = mode;
+      else settings.mapLighting = button.dataset.mapLight;
+      saveMapPreferences();
+      button.parentElement.querySelectorAll("button").forEach((item) => item.setAttribute("aria-pressed", item === button));
+    };
+  });
   $("showCompleted").onchange = (event) => {
     settings.showCompleted = event.target.checked;
     store("settings", settings);
@@ -2468,6 +2618,7 @@ function leaveApp() {
   selection = null;
   focusPlace = null;
   userPos = null;
+  routeLocationMission = null;
   locationRequest++;
   cameraTouched = false;
   document.querySelector(".shell").classList.add("hidden");
@@ -2480,10 +2631,18 @@ function showExpiredSession() {
   showAuth("login", "Deine LifeFlow-Sitzung ist abgelaufen. Melde dich erneut an.");
 }
 
+function saveMapPreferences() {
+  store("map-preferences:" + account.id, {routeToGoal: settings.routeToGoal, mapMode: settings.mapMode,
+    mapLighting: settings.mapLighting});
+}
+
 function enterApp(user) {
   account = user;
   role = user.role;
-  tab = "map";
+  const legacy = settings.mapAppearance === "night" ? "night" : "auto";
+  Object.assign(settings, {routeToGoal: true, mapMode: "2d", mapLighting: legacy},
+    load("map-preferences:" + user.id, {}));
+  tab = desktopLayout.matches ? "list" : "map";
   syncFailed = false;
   ingressUnavailable = false;
   $("accountGate").classList.add("hidden");

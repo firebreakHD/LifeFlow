@@ -18,7 +18,7 @@ test('API: Konten, Kategorien, Rollen, Synchronisation, Anbieter und Neustart', 
       res.setHeader('content-type', 'application/json');
       assert.match(req.url, /15.60000,48.20000;15.62000,48.21000/);
       res.end(JSON.stringify({code: 'Ok', routes: [
-        {distance: 1620, geometry: {coordinates: [[15.60, 48.20], [15.61, 48.20], [15.62, 48.21]]}},
+        {distance: 1620, duration: 183, geometry: {coordinates: [[15.60, 48.20], [15.61, 48.20], [15.62, 48.21]]}},
       ]}));
       return;
     }
@@ -200,6 +200,7 @@ test('API: Konten, Kategorien, Rollen, Synchronisation, Anbieter und Neustart', 
   }});
   assert.equal(route.status, 200);
   assert.equal(route.data.meters, 1620);
+  assert.equal(route.data.seconds, 183);
   assert.equal(route.data.points.length, 3);
 
   const recurrence = {...payload, requestId: '0123456789daily00000000', title: 'Täglicher Einkauf',

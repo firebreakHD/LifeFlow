@@ -12,7 +12,7 @@ Auf iPhone oder iPad die eigenständige HTTPS-URL in Safari öffnen, das Teilen-
 
 ## Karte am Handy
 
-Ziehe mit einem Finger auf der Karte und zoome mit zwei Fingern. Überlange Bereiche wie Einstellungen, Kartenfilter und Missionsdetails lassen sich mit den Pfeiltasten weiterblättern. Die Browserseite bleibt dabei in ihrer Größe und Position.
+Ziehe mit einem Finger auf der Karte und zoome mit zwei Fingern. In den Einstellungen kannst du vertikal wischen. Kartenfilter und Missionsdetails lassen sich bei Bedarf mit Pfeiltasten weiterblättern. Die Browserseite bleibt dabei in ihrer Größe und Position.
 
 LifeFlow fragt beim Öffnen einmal nach der aktuellen Geräteposition. Mit erteilter Browserfreigabe startet die Karte dort. Der hellblaue Marker zeigt deine Position. Über die Standorttaste lässt sich die Position erneut abrufen. HTTPS ist für den Standortzugriff auf dem Handy erforderlich.
 
@@ -43,13 +43,15 @@ MapLibre lädt Kartendaten direkt vom konfigurierten Anbieter. Dieser sieht die 
 
 ## Aufträge planen und ausführen
 
-- **Neonroute** zeichnet die ungefähre Auto-Straßenroute von deiner aktuellen Position zur ausgewählten Mission. Während die Route geladen wird oder wenn der Dienst ausfällt, zeigt LifeFlow eine gestrichelte Luftlinie. Die Entfernungsangabe trägt jeweils den Zusatz „ca.“. **Navigation** öffnet weiterhin die Karten-App des Geräts.
+- Beim Auswählen einer Mission zeichnet LifeFlow automatisch die ungefähre Auto-Straßenroute von deiner aktuellen Position zum Ziel und zeigt die geschätzte Autofahrzeit. Während die Route geladen wird oder wenn der Dienst ausfällt, zeigt LifeFlow eine beschriftete Luftlinie. Die Anzeige lässt sich unter **Route zum Ziel anzeigen** abschalten. **Navigation** öffnet die Karten-App im Automodus.
 - Für ein **Zeitfenster** trägst du eine Start- und eine spätere Endzeit am selben Tag ein. Ohne Datum wird der heutige Tag in der eingestellten Zeitzone verwendet. Die Sanduhr zeigt die Zeit bis zum Beginn oder bis zum Ende.
 - **Täglich wiederholen** erstellt ab dem gewünschten Datum pro Tag einen Auftrag mit eigenen Checklistenpunkten. Nach einer Auszeit wird der aktuelle Tag ergänzt. Änderungen an der ursprünglichen Vorlage gelten ab der nächsten Erzeugung. Über **Serie stoppen** beendest du weitere Wiederholungen und behältst bestehende Aufträge. In **Missionen** lassen sich Tagesaufträge ausblenden.
 - Der Partner ergänzt beim Anlegen bis zu zwölf **Checklistenpunkte**. Nach der Annahme kann der Spieler sie einzeln abhaken. Bei jedem neu abgehakten Punkt bekommt der Partner eine Meldung. Die Mission lässt sich abschließen, sobald alle Punkte erledigt sind.
-- Unter **Einstellungen** lassen sich die farbige 2D- oder die Nachtkarte sowie grüne Haken für abgeschlossene Ziele einschalten.
+- Unter **Einstellungen** kannst du Schwarzweiß-2D oder 3D-Satellit und automatisches Licht, Tag oder Nacht auswählen. Sind Wetterdaten verfügbar, verwendet die Automatik den Sonnenauf- und Sonnenuntergang am Kartenausschnitt. Regen und Schnee erscheinen als dezente Effekte. Grüne Haken für abgeschlossene Ziele lassen sich getrennt einschalten.
 
-Für Straßenrouten sendet LifeFlow Start und Ziel erst beim Antippen von **Neonroute** an den konfigurierten Routendienst. Der Standard ist der öffentliche, für gelegentliche interaktive Nutzung vorgesehene OSRM-Dienst von FOSSGIS. In der Home-Assistant-Konfiguration kann unter `route_service` ein eigener kompatibler Dienst eingetragen werden. [Routendienst](https://routing.openstreetmap.de/)
+Für Straßenrouten sendet LifeFlow Start und Ziel beim Auswählen eines Auftrags mit eingeschalteter Routenanzeige an den konfigurierten Routendienst. Der Standard ist der öffentliche, für gelegentliche interaktive Nutzung vorgesehene OSRM-Dienst von FOSSGIS. In der Home-Assistant-Konfiguration kann unter `route_service` ein eigener kompatibler Dienst eingetragen werden. [Routendienst](https://routing.openstreetmap.de/)
+
+Für Wetter und Sonnenzeiten übermittelt der Server den gerundeten Kartenmittelpunkt an Open-Meteo. Die Satellitenansicht verwendet Bildkacheln von Esri und Gelände von Mapzen. Am PC öffnet LifeFlow ab 1000 Pixel Fensterbreite die große Karte neben der Missionsliste. [Open-Meteo](https://open-meteo.com/) · [Esri World Imagery](https://www.arcgis.com/home/item.html?id=10df2279f9684e4a9f6a7f08febac2a9) · [Mapzen Terrain Tiles](https://registry.opendata.aws/terrain-tiles/)
 
 ## Missionsmeldungen und Push
 

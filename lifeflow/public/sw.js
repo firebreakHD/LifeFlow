@@ -1,5 +1,5 @@
-const cacheName = 'lifeflow-static-0.4.0-' + self.registration.scope;
-const assets = ['./', 'app.css', 'app.js', 'api-client.js', 'categories.js', 'maplibre.css',
+const cacheName = 'lifeflow-static-0.5.0-' + self.registration.scope;
+const assets = ['./', 'app.css', 'desktop.css', 'app.js', 'api-client.js', 'categories.js', 'map-presentation.js', 'maplibre.css',
   'maplibre.js', 'manifest.webmanifest', 'icon-192.png', 'icon-512.png'];
 const publicUrls = new Set(assets.map(path => new URL(path, self.registration.scope).href));
 

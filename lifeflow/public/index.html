@@ -9,6 +9,7 @@
     <title>LifeFlow</title>
     <link rel="stylesheet" href="maplibre.css" />
     <link rel="stylesheet" href="app.css" />
+    <link rel="stylesheet" href="desktop.css" media="(min-width: 1000px)" />
     <link rel="manifest" href="manifest.webmanifest" />
     <link rel="apple-touch-icon" href="icon-192.png" />
     <meta name="theme-color" content="#181220" />
@@ -63,6 +64,8 @@
               autocomplete="off"
             />
           </form>
+          <div class="map-weather" id="mapWeather" aria-hidden="true"></div>
+          <div class="weather-credit hidden" id="weatherCredit"><a href="https://open-meteo.com/" target="_blank" rel="noopener">Open-Meteo</a></div>
           <div class="neon-map-label hidden" id="neonMapLabel"></div>
           <div class="mapstatus" id="mapstatus">
             Kartendaten werden geladen …

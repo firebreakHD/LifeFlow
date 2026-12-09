@@ -31,6 +31,6 @@ export function routeURL(place, preference = 'auto', ua = navigator.userAgent,
   const destination = encodeURIComponent(place.lat + ',' + place.lng);
   const apple = /iPhone|iPad|iPod/i.test(ua) || (platform === 'MacIntel' && touch > 1);
   return preference === 'apple' || (preference === 'auto' && apple)
-    ? 'https://maps.apple.com/?daddr=' + destination
-    : 'https://www.google.com/maps/dir/?api=1&destination=' + destination;
+    ? 'https://maps.apple.com/?daddr=' + destination + '&dirflg=d'
+    : 'https://www.google.com/maps/dir/?api=1&destination=' + destination + '&travelmode=driving';
 }

@@ -8,7 +8,7 @@ import { config } from './settings.js';
 import { authLimit, changePassword, changeRole, createSession, hasUsers, HttpError, invite, login, logout,
   publicUser, rateLimit, redeem, renewSession, sessionUser, setup, teamMembers } from './auth.js';
 import { createMission, generateDailyMissions, listMissions, removeMission, setMissionStep, stopDailyMission, updateMission } from './missions.js';
-import { approximateRoute, geocode, visiblePlaces } from './providers.js';
+import { approximateRoute, geocode, mapWeather, visiblePlaces } from './providers.js';
 import { notificationPage, readNotifications, unreadCount } from './notifications.js';
 import { getPushKey, hasDevice, removeDevice, saveDevice, startPushDelivery } from './push.js';
 
@@ -17,8 +17,10 @@ const staticFiles = new Map([
   ['/', ['index.html', 'text/html; charset=utf-8']],
   ['/app.js', ['app.js', 'text/javascript; charset=utf-8']],
   ['/api-client.js', ['api-client.js', 'text/javascript; charset=utf-8']],
+  ['/map-presentation.js', ['map-presentation.js', 'text/javascript; charset=utf-8']],
   ['/categories.js', ['categories.js', 'text/javascript; charset=utf-8']],
   ['/app.css', ['app.css', 'text/css; charset=utf-8']],
+  ['/desktop.css', ['desktop.css', 'text/css; charset=utf-8']],
   ['/maplibre.css', ['vendor/maplibre-gl.css', 'text/css']],
   ['/maplibre.js', ['vendor/maplibre-gl.js', 'text/javascript']],
   ['/manifest.webmanifest', ['manifest.webmanifest', 'application/manifest+json']],
@@ -101,6 +103,10 @@ async function api(req, res, path, search, secure, ingress) {
     generateDailyMissions();
     return json(res, {missions: listMissions(user), user: publicUser(user), members: teamMembers(user), unread: unreadCount(user)});
   }
+  if (path === '/weather' && method === 'GET') {
+    rateLimit('weather:' + user.id, 12, 60_000);
+    return json(res, await mapWeather(search));
+  }
   if (path === '/route' && method === 'POST') {
     rateLimit('route:' + user.id, 12, 60_000);
     return json(res, await approximateRoute(await body(req)));
@@ -163,7 +169,7 @@ async function handle(req, res, ingress) {
   if (!fileCache.has(path)) fileCache.set(path, await readFile(new URL('./public/' + file[0], import.meta.url)));
   res.writeHead(200, {
     'Content-Type': file[1],
-    'Cache-Control': ['/', '/app.js', '/api-client.js', '/app.css', '/sw.js'].includes(path)
+    'Cache-Control': ['/', '/app.js', '/api-client.js', '/app.css', '/desktop.css', '/map-presentation.js', '/sw.js'].includes(path)
       ? 'no-cache' : 'public, max-age=300',
   });
   res.end(req.method === 'HEAD' ? undefined : fileCache.get(path));
