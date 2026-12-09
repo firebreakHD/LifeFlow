@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.2.2
+
+- Karten-Ziehen und Pinch-Zoom funktionieren auch über anklickbaren Ortssymbolen. Die übrige Oberfläche bleibt fest. Lange Anzeigen lassen sich mit Pfeiltasten durchblättern.
+- Mit freigegebenem Standort startet die Karte bei der eigenen Position und zeigt einen hellblauen Positionsmarker.
+- Ortssymbole behalten beim Ziehen ihre Kartenposition. Neue Kartenorte erscheinen am Rand, sobald die zugehörigen Kacheln geladen sind.
+- Parkzonen ausgeblendet. Apotheken erscheinen unter Arzt / Gesundheit, Cafés und Bäckereien unter Essen.
+
 ## 0.2.1
 
 - Der Ortsname kann auch direkt aus den Kartenkacheln angezeigt werden, wenn der Suchdienst vorübergehend ausfällt.

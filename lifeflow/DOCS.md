@@ -10,6 +10,12 @@ Mit `ssl: false` läuft der separate Port über HTTP. Ein vorhandener HTTPS-Reve
 
 Auf iPhone oder iPad die eigenständige HTTPS-URL in Safari öffnen, das Teilen-Menü aufrufen und **Zum Home-Bildschirm** wählen. Auf Android in Chrome die App über das Browser-Menü installieren. Die Home-Assistant-Weboberfläche im Ingress ist als eingebetteter Zugriff vorgesehen. Der Service Worker speichert öffentliche statische Dateien. Kontodaten und Missionen werden nur über aktive Sitzungen vom Server bezogen. Bei einem Verbindungsverlust bleiben im geöffneten Tab bereits geladene Missionen sichtbar. Schreibaktionen werden nach erfolgreicher Serverantwort angezeigt.
 
+## Karte am Handy
+
+Ziehe mit einem Finger auf der Karte und zoome mit zwei Fingern. Überlange Bereiche wie Einstellungen, Kartenfilter und Missionsdetails lassen sich mit den Pfeiltasten weiterblättern. Die Browserseite bleibt dabei in ihrer Größe und Position.
+
+LifeFlow fragt beim Öffnen einmal nach der aktuellen Geräteposition. Mit erteilter Browserfreigabe startet die Karte dort. Der hellblaue Marker zeigt deine Position. Über die Standorttaste lässt sich die Position erneut abrufen. HTTPS ist für den Standortzugriff auf dem Handy erforderlich.
+
 ## Einstellungen und Datenflüsse
 
 | Einstellung | Verhalten |

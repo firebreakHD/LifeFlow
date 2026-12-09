@@ -30,7 +30,7 @@ LifeFlow ist danach lokal unter `http://127.0.0.1:8100/` erreichbar. Der Standar
 ```bash
 cd lifeflow
 npm test
-docker build --platform linux/amd64 -t lifeflow:0.2.1 .
+docker build --platform linux/amd64 -t lifeflow:0.2.2 .
 ```
 
 Die dokumentierten Abnahmeprüfungen stehen in [TESTING.md](TESTING.md).

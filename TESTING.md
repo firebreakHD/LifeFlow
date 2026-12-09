@@ -1,5 +1,11 @@
 # LifeFlow prüfen
 
+## Handy-Gesten und Standort in 0.2.2
+
+- Chromium mit Touch- und Handy-Emulation: GPS beim Start mit simulierter Geräteposition, Pinch-Zoom der Karte, Ziehen direkt auf einem Ortssymbol und Ein- und Ausblenden von Orten am Kartenrand während des Ziehens.
+- Gesten und Mausrad außerhalb der Karte ändern weder den Seitenzoom noch die Position des Einstellungsbereichs. Blätterpfeile erreichen weiterhin die unteren Einstellungen. Die Kartenfilter fassen Apotheken und Cafés mit ihren neuen Gruppen zusammen.
+- Der Mehrbenutzer-Ablauf mit echter Karte wurde zusätzlich mit nachgestellten Suchantworten geprüft. Ein zusätzlicher Test auf einem physischen Handy steht aus.
+
 ## Ortsname aus den Kartenkacheln in 0.2.1
 
 Chromium: Photon-Reverse-Abfragen während des Tests deaktiviert. Melk wurde aus den Kartenkacheln als Ort angezeigt und ein echtes Ortssymbol ließ sich anklicken.

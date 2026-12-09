@@ -4,6 +4,7 @@ import {
   categoryForPlace,
   missionCategory,
   poiLabels,
+  displayCategory,
 } from "./categories.js";
 const $ = (id) => document.getElementById(id),
   E = (s) =>
@@ -60,7 +61,7 @@ const paths = {
 const ico = (k) =>
   `<svg viewBox="0 0 24 24" aria-hidden="true">${paths[k] || paths.other}</svg>`;
 
-const poiCats = Object.keys(poiLabels),
+const poiCats = Object.keys(poiLabels).filter((cat) => cat !== "park" && displayCategory(cat) === cat),
   center = [48.2058, 15.6232], minPoiZoom = 13.5;
 
 function load(key, fallback) {
@@ -86,11 +87,14 @@ let selection = null,
   draft = null,
   focusPlace = null,
   livePlaces = [];
-let visibleCats = new Set(load("visibleCats", poiCats));
+let visibleCats = new Set(
+  load("visibleCats", poiCats).map(displayCategory).filter((cat) => poiCats.includes(cat)),
+);
 let settings = load("settings", { showAddress: false, routeProvider: "auto" });
 let showPOIs = load("showPOIs", true),
   liveLoaded = false,
-  userPos = null;
+  userPos = null,
+  cameraTouched = false;
 let mapCenter = [...center],
   zoom = 15,
   searchOpen = false,
@@ -174,6 +178,15 @@ let vector = null,
 let mapFrame = 0,
   vectorSize = "",
   poiError = false;
+let markerDensityZoom = zoom;
+let tileReadTimer;
+function queueTileRead() {
+  if (tileReadTimer) return;
+  tileReadTimer = setTimeout(() => {
+    tileReadTimer = undefined;
+    readTilePlaces();
+  }, 100);
+}
 function syncCamera() {
   if (!vectorReady) return;
   let c = vector.getCenter();
@@ -249,6 +262,13 @@ function startVector(style = appConfig.mapStyle, useFallback = true) {
     vector.on("load", () => {
       clearTimeout(vectorTimeout);
       vectorReady = true;
+      // Markers stay clickable and share MapLibre's touch and wheel surface.
+      vector.getCanvasContainer().append($("markers"));
+      for (const layer of vector.getStyle().layers) {
+        if (["poi", "park"].includes(layer["source-layer"])) {
+          vector.setLayoutProperty(layer.id, "visibility", "none");
+        }
+      }
       vectorLoading = false;
       tilesOk = true;
       $("vectorMap").style.opacity = "1";
@@ -263,6 +283,7 @@ function startVector(style = appConfig.mapStyle, useFallback = true) {
           source: "openmaptiles", "source-layer": "poi", paint: { "circle-opacity": 0 } });
       }
       syncCamera();
+      markerDensityZoom = zoom;
       drawTiles();
       schedulePlaces();
       scheduleLocality();
@@ -272,11 +293,17 @@ function startVector(style = appConfig.mapStyle, useFallback = true) {
       if (vectorReady) {
         syncCamera();
         scheduleMarkers();
+        queueTileRead();
       }
+    });
+    vector.on("sourcedata", (event) => {
+      if (vectorReady && event.sourceDataType === "content" &&
+          vector.getSource(event.sourceId)?.type === "vector") queueTileRead();
     });
     vector.on("moveend", () => {
       if (vectorReady) {
         syncCamera();
+        markerDensityZoom = zoom;
         schedulePlaces();
         scheduleLocality();
         statusText();
@@ -302,18 +329,23 @@ function startVector(style = appConfig.mapStyle, useFallback = true) {
 const markerNodes = new Map();
 let markerUsed = new Set();
 let shownPlaces = 0;
-function addMarker(p, type, selected, cb) {
-  let [x, y] = pointToScreen(p.lat, p.lng),
-    r = $("map").getBoundingClientRect();
-  if (x < -30 || y < -30 || x > r.width + 30 || y > r.height + 30) return;
+function addMarker(p, type, selected, cb, position) {
+  const [x, y] = position || pointToScreen(p.lat, p.lng);
+  if (!position) {
+    const { width, height } = $("map").getBoundingClientRect();
+    if (x < -30 || y < -30 || x > width + 30 || y > height + 30) return;
+  }
   let key = type + ":" + (p.id || type),
     b = markerNodes.get(key);
   markerUsed.add(key);
   if (!b) {
-    b = document.createElement("button");
-    b.type = "button";
+    b = document.createElement(type === "user" ? "div" : "button");
+    if (type === "user") b.setAttribute("role", "img");
+    else b.type = "button";
     b.dataset.marker = p.id || type;
-    b.addEventListener("pointerdown", (e) => e.stopPropagation());
+    b.addEventListener("pointerdown", (e) => {
+      if (!vectorReady) e.stopPropagation();
+    });
     b.onclick = (e) => {
       e.stopPropagation();
       b._select?.();
@@ -322,16 +354,29 @@ function addMarker(p, type, selected, cb) {
     $("markers").append(b);
   }
   b._select = cb;
-  b.className =
+  const className =
     "map-pin " +
     type +
     (selected ? " selected" : "") +
     (p.status === "active" ? " active" : "");
-  b.style.left = x + "px";
-  b.style.top = y + "px";
-  b.title = p.title || p.name || "Standort";
-  b.setAttribute("aria-label", b.title);
-  let symbol = type === "user" ? "nav" : placeIcon(p.cat);
+  if (b.className !== className) b.className = className;
+  b.style.translate = `${x}px ${y}px`;
+  const label = p.title || p.name || "Standort";
+  if (b.title !== label) {
+    b.title = label;
+    b.setAttribute("aria-label", label);
+  }
+  if (type === "user") {
+    const hasHeading = Number.isFinite(p.heading);
+    b.style.setProperty("--player-heading", hasHeading ? p.heading + "deg" : "0deg");
+    const symbol = hasHeading ? "nav" : "pin";
+    if (b.dataset.symbol !== symbol) {
+      b.innerHTML = ico(symbol);
+      b.dataset.symbol = symbol;
+    }
+    return;
+  }
+  let symbol = placeIcon(p.cat);
   if (b.dataset.symbol !== symbol) {
     b.innerHTML = ico(symbol);
     b.dataset.symbol = symbol;
@@ -343,11 +388,10 @@ function drawMarkers() {
   let count = 0;
   $("markers").classList.toggle("choosing", !!draft && role === "partner");
   if (showPOIs && zoom >= minPoiZoom) {
-    let places = livePlaces,
-      used = new Set(),
-      r = $("map").getBoundingClientRect();
-    for (let p of places) {
-      if (!visibleCats.has(p.cat)) continue;
+    const used = new Set();
+    const r = $("map").getBoundingClientRect();
+    for (const p of livePlaces) {
+      if (!visibleCats.has(displayCategory(p.cat))) continue;
       let [x, y] = pointToScreen(p.lat, p.lng);
       if (
         !Number.isFinite(x + y) ||
@@ -357,10 +401,11 @@ function drawMarkers() {
         y > r.height
       )
         continue;
-      let k = Math.round(x / 38) + ":" + Math.round(y / 38);
-      if (used.has(k) && focusPlace?.id !== p.id) continue;
-      used.add(k);
-      addMarker(p, "poi", focusPlace?.id === p.id, () => selectPlace(p));
+      const [worldX, worldY] = project(p.lat, p.lng, markerDensityZoom);
+      const cell = Math.floor(worldX / 38) + ":" + Math.floor(worldY / 38);
+      if (used.has(cell) && focusPlace?.id !== p.id) continue;
+      used.add(cell);
+      addMarker(p, "poi", focusPlace?.id === p.id, () => selectPlace(p), [x, y]);
       count++;
     }
   }
@@ -382,7 +427,7 @@ function drawMarkers() {
     addMarker({ ...draft, id: "draft" }, "target", true, () => {});
   if (userPos)
     addMarker(
-      { lat: userPos[0], lng: userPos[1], name: "Dein Standort" },
+      { ...userPos, name: "Dein Standort" },
       "user",
       false,
       () => {},
@@ -394,10 +439,13 @@ function drawMarkers() {
     }
 }
 function setView(lat, lng, z = zoom) {
+  cameraTouched = true;
   mapCenter = [lat, lng];
   zoom = Math.max(3, Math.min(19, z));
-  if (vectorReady) {
-    vector.easeTo({ center: [lng, lat], zoom: zoom - 1, duration: 280 });
+  if (vector) {
+    const camera = { center: [lng, lat], zoom: zoom - 1 };
+    if (vectorReady) vector.easeTo({ ...camera, duration: 280 });
+    else vector.jumpTo(camera);
     return;
   }
   drawTiles();
@@ -436,6 +484,7 @@ function newDraft() {
   };
 }
 function placeIcon(cat) {
+  cat = displayCategory(cat);
   return cat === "other" || !Object.hasOwn(cats, cat) ? "pin" : cat;
 }
 function draftIcon() {
@@ -496,6 +545,18 @@ function refreshAddress() {
   if (input) input.value = draft.address;
 }
 const map = $("map");
+// Only the map processes wheel input. Touch outside the map uses taps and panel buttons.
+document.addEventListener("wheel", (event) => {
+  if (!map.contains(event.target) || !vectorReady && vectorLoading) event.preventDefault();
+}, { capture: true, passive: false });
+for (const type of ["gesturestart", "gesturechange"]) {
+  document.addEventListener(type, (event) => event.preventDefault(), { passive: false });
+}
+document.addEventListener("touchmove", (event) => {
+  if (!map.contains(event.target) && event.touches.length > 1) event.preventDefault();
+}, { passive: false });
+map.addEventListener("pointerdown", () => { cameraTouched = true; }, true);
+map.addEventListener("wheel", () => { cameraTouched = true; }, { capture: true, passive: true });
 let pointers = new Map(),
   gesture = null;
 function mapClick(lat, lng) {
@@ -573,7 +634,10 @@ function endPointer(e, cancel = false) {
       }
     }
   } else gesture = { moved: true };
-  if (pointers.size === 0) schedulePlaces();
+  if (pointers.size === 0) {
+    markerDensityZoom = zoom;
+    schedulePlaces();
+  }
 }
 map.addEventListener("pointerup", (e) => endPointer(e));
 map.addEventListener("pointercancel", (e) => endPointer(e, true));
@@ -589,6 +653,7 @@ map.addEventListener(
       y = e.clientY - r.top,
       p = screenToPoint(x, y);
     zoom = z;
+    markerDensityZoom = zoom;
     let a = project(...p);
     mapCenter = unproject(a[0] - x + r.width / 2, a[1] - y + r.height / 2);
     drawTiles();
@@ -622,6 +687,10 @@ function status(q) {
       : "Neue Mission";
 }
 function renderSheet() {
+  renderSheetContent();
+  if ($("sheet").firstElementChild) paginatePanel($("sheet"));
+}
+function renderSheetContent() {
   closePicker();
   let s = $("sheet");
   if (tab !== "map") {
@@ -675,7 +744,7 @@ function renderSheet() {
     const actions = canPlay
       ? `<button class="primary" id="progress">${ico(q.status === "open" ? "play" : q.status === "active" ? "check" : "plus")} ${q.status === "open" ? "Mission starten" : q.status === "active" ? "Abschließen" : "Wieder öffnen"}</button>`
       : canEdit ? `<button class="primary" id="editMission">${ico("list")} Bearbeiten</button><button class="secondary" id="deleteMission">Löschen</button>` : "";
-    s.innerHTML = `<div class="handle"></div><div class="missionline"><div class="missionico">${ico(q.cat)}</div><div class="copy"><div class="reward">${status(q).toUpperCase()} · ${E(cats[q.cat] || "Mission")}</div><h2>${E(q.title)}</h2></div><button class="x" id="closeSheet" aria-label="Schließen">${ico("close")}</button></div><p class="sub">${ico("pin")} ${E(q.address || "Kartenpunkt")}${fmt(q) ? " · " + E(fmt(q)) : ""}</p>${q.description ? `<p class="sub">${E(q.description)}</p>` : ""}<div class="actions">${actions}<button class="secondary" id="route">${ico("nav")} Route</button></div>`;
+    s.innerHTML = `<div class="handle"></div><div class="missionline"><div class="missionico">${ico(placeIcon(q.cat))}</div><div class="copy"><div class="reward">${status(q).toUpperCase()} · ${E(cats[displayCategory(q.cat)] || "Mission")}</div><h2>${E(q.title)}</h2></div><button class="x" id="closeSheet" aria-label="Schließen">${ico("close")}</button></div><p class="sub">${ico("pin")} ${E(q.address || "Kartenpunkt")}${fmt(q) ? " · " + E(fmt(q)) : ""}</p>${q.description ? `<p class="sub">${E(q.description)}</p>` : ""}<div class="actions">${actions}<button class="secondary" id="route">${ico("nav")} Route</button></div>`;
     $("closeSheet").onclick = () => {
       selection = null;
       renderSheet();
@@ -693,7 +762,7 @@ function renderSheet() {
   }
   if (focusPlace) {
     let p = focusPlace;
-    s.innerHTML = `<div class="handle"></div><div class="missionline"><div class="missionico">${ico(p.cat)}</div><div class="copy"><div class="reward">${E(cats[p.cat] || "Ort")}</div><h2>${E(p.name)}</h2></div><button class="x" id="closeSheet" aria-label="Schließen">${ico("close")}</button></div><div class="actions">${role === "partner" && eligiblePlayers().length ? `<button class="primary" id="missionForPlace">${ico("plus")} Mission hier</button>` : ""}<button class="secondary" id="placeRoute">${ico("nav")} Route zum Ort</button></div>`;
+    s.innerHTML = `<div class="handle"></div><div class="missionline"><div class="missionico">${ico(placeIcon(p.cat))}</div><div class="copy"><div class="reward">${E(cats[displayCategory(p.cat)] || "Ort")}</div><h2>${E(p.name)}</h2></div><button class="x" id="closeSheet" aria-label="Schließen">${ico("close")}</button></div><div class="actions">${role === "partner" && eligiblePlayers().length ? `<button class="primary" id="missionForPlace">${ico("plus")} Mission hier</button>` : ""}<button class="secondary" id="placeRoute">${ico("nav")} Route zum Ort</button></div>`;
     $("closeSheet").onclick = () => {
       focusPlace = null;
       renderSheet();
@@ -712,6 +781,8 @@ function renderSheet() {
 let listPage = 0;
 function renderPage() {
   let p = $("page");
+  p.panelPaging?.disconnect();
+  p.classList.remove("paged-panel");
   if (tab === "list") {
     let size = Math.max(1, Math.floor((p.clientHeight - 100) / 66)),
       pages = Math.max(1, Math.ceil(quests.length / size));
@@ -722,7 +793,7 @@ function renderPage() {
             .slice(listPage * size, (listPage + 1) * size)
             .map(
               (q) =>
-                `<button class="item" data-q="${E(q.id)}"><span class="missionico">${ico(q.cat)}</span><span><strong>${E(q.title)}</strong><small>${q.recipient_name ? "Für " + E(q.recipient_name) + " · " : ""}${E(q.address)} · ${status(q)}</small></span><span class="reward">${q.status === "done" ? "✓" : ""}</span></button>`,
+                `<button class="item" data-q="${E(q.id)}"><span class="missionico">${ico(placeIcon(q.cat))}</span><span><strong>${E(q.title)}</strong><small>${q.recipient_name ? "Für " + E(q.recipient_name) + " · " : ""}${E(q.address)} · ${status(q)}</small></span><span class="reward">${q.status === "done" ? "✓" : ""}</span></button>`,
             )
             .join("")
         : '<p class="note">Keine Missionen.</p>'
@@ -749,6 +820,7 @@ function renderPage() {
     return;
   }
   renderSettings(p);
+  paginatePanel(p);
 }
 function render() {
   closePicker();
@@ -801,19 +873,45 @@ for (let [id, i] of [
   $(id).innerHTML = ico(i);
 $("plus").onclick = () => setView(...mapCenter, zoom + 1);
 $("minus").onclick = () => setView(...mapCenter, zoom - 1);
-$("gps").onclick = () => {
-  if (!navigator.geolocation) return toast("GPS nicht verfügbar.");
+let locationRequest = 0;
+function locatePlayer(manual = false) {
+  const button = $("gps");
+  if (!window.isSecureContext || !navigator.geolocation) {
+    const message = "Standort ist über HTTPS mit Standortfreigabe verfügbar.";
+    button.title = message;
+    if (manual) toast(message);
+    return;
+  }
+  const request = ++locationRequest;
+  button.classList.add("locating");
+  button.setAttribute("aria-busy", "true");
+  function finish() {
+    button.classList.remove("locating");
+    button.removeAttribute("aria-busy");
+  }
   navigator.geolocation.getCurrentPosition(
-    (p) => {
-      userPos = [p.coords.latitude, p.coords.longitude];
-      setView(...userPos, 15);
-      toast("Standort aktualisiert");
+    ({ coords }) => {
+      if (request !== locationRequest) return;
+      finish();
+      userPos = { lat: coords.latitude, lng: coords.longitude, heading: coords.heading };
+      button.title = "Zum eigenen Standort";
+      button.classList.add("located");
+      if (manual || !cameraTouched) setView(userPos.lat, userPos.lng, 16);
+      scheduleMarkers();
     },
-    () =>
-      toast("Standortfreigabe fehlgeschlagen. Browser-Berechtigung prüfen."),
-    { timeout: 10000 },
+    (error) => {
+      if (request !== locationRequest) return;
+      finish();
+      const message = error.code === 1
+        ? "Standortzugriff in den Browser- oder App-Berechtigungen freigeben."
+        : "Standort gerade nicht verfügbar. Tippe auf das Standort-Symbol, um es erneut zu versuchen.";
+      button.title = message;
+      if (manual) toast(message);
+    },
+    { enableHighAccuracy: true, timeout: 10000, maximumAge: 30000 },
   );
-};
+}
+$("gps").onclick = () => locatePlayer(true);
 let searchTimer = 0;
 function closeSearch() {
   searchOpen = false;
@@ -839,6 +937,42 @@ $("searchToggle").onclick = () => {
   $("searchToggle").classList.add("on");
   $("searchInput").focus();
 };
+function paginatePanel(root) {
+  root.panelPaging?.disconnect();
+  const viewport = document.createElement("div");
+  viewport.className = "panel-viewport";
+  const content = document.createElement("div");
+  content.append(...root.childNodes);
+  viewport.append(content);
+  const controls = document.createElement("div");
+  controls.className = "panel-pager hidden";
+  controls.innerHTML = '<button type="button" aria-label="Vorheriger Abschnitt">↑</button><button type="button" aria-label="Nächster Abschnitt">↓</button>';
+  const [previous, next] = controls.children;
+  root.classList.add("paged-panel");
+  root.replaceChildren(viewport, controls);
+
+  function update() {
+    const style = getComputedStyle(root);
+    const available = root.clientHeight - parseFloat(style.paddingTop) - parseFloat(style.paddingBottom);
+    controls.classList.toggle("hidden", content.getBoundingClientRect().height <= available + 1);
+    previous.disabled = viewport.scrollTop < 1;
+    next.disabled = viewport.scrollTop + viewport.clientHeight >= viewport.scrollHeight - 1;
+  }
+
+  previous.onclick = () => {
+    viewport.scrollTop -= Math.max(1, viewport.clientHeight - 20);
+  };
+  next.onclick = () => {
+    viewport.scrollTop += Math.max(1, viewport.clientHeight - 20);
+  };
+  viewport.addEventListener("scroll", update, { passive: true });
+  const observer = new ResizeObserver(update);
+  observer.observe(root);
+  observer.observe(content);
+  root.panelPaging = observer;
+  update();
+}
+
 function renderPlaceFilters() {
   $("filters").innerHTML = poiCats.map((category) => `
     <button class="filter-chip" type="button" data-filter="${category}" aria-pressed="${visibleCats.has(category)}">
@@ -885,6 +1019,7 @@ $("filterToggle").onclick = () => {
   $("filterToggle").setAttribute("aria-expanded", "true");
   renderPlaceFilters();
 };
+paginatePanel($("filterbox"));
 
 let searchAbort;
 function clearSearchRequest() {
@@ -955,7 +1090,9 @@ function scheduleLocality() {
   localityFromTiles();
   localityTimer = setTimeout(async () => {
     try {
-      const result = await api("reverse?" + new URLSearchParams({lat, lon}));
+      const result = await api("reverse?" + new URLSearchParams({
+        lat: lat.toFixed(3), lon: lon.toFixed(3),
+      }));
       const locality = result.places[0]?.locality;
       if (localityKey !== key || !locality) return;
       resolvedLocalityKey = key;
@@ -980,7 +1117,7 @@ function displayResults(items, notice = "", pg = 0) {
       .slice(pg * size, (pg + 1) * size)
       .map(
         (p, i) =>
-          `<button type="button" data-result="${pg * size + i}">${ico(placeIcon(p.cat))} <span>${E(p.name)}</span><small>${E(p.cat === "other" ? "Adresse" : cats[p.cat])}</small></button>`,
+          `<button type="button" data-result="${pg * size + i}">${ico(placeIcon(p.cat))} <span>${E(p.name)}</span><small>${E(p.cat === "other" ? "Adresse" : cats[displayCategory(p.cat)])}</small></button>`,
       )
       .join("") +
     (n > 1 ? pager(pg, n, "result") : "");
@@ -1071,10 +1208,10 @@ let placesTimer = 0,
   osmBox = "",
   poiGeneration = 0;
 const liveCache = new Map();
-function viewport() {
-  let r = map.getBoundingClientRect(),
-    nw = screenToPoint(0, 0),
-    se = screenToPoint(r.width, r.height);
+function viewport(buffer = 0) {
+  const r = map.getBoundingClientRect();
+  const nw = screenToPoint(-r.width * buffer, -r.height * buffer);
+  const se = screenToPoint(r.width * (1 + buffer), r.height * (1 + buffer));
   return {
     south: Math.min(nw[0], se[0]),
     west: nw[1],
@@ -1102,17 +1239,17 @@ function placeRank(place) {
 
 function mergePlaces() {
   if (tab !== "map") return;
-  let b = viewport(),
+  let b = viewport(0.35),
     out = [],
     keys = new Set();
   for (let p of [...osmPlaces, ...tilePlaces]) {
-    if (!inside(p, b)) continue;
+    if (!poiCats.includes(displayCategory(p.cat)) || !inside(p, b)) continue;
     let key = p.cat + ":" + p.lat.toFixed(4) + ":" + p.lng.toFixed(4);
     if (keys.has(key)) continue;
     keys.add(key);
     out.push(p);
   }
-  livePlaces = out.sort((a, b) => placeRank(a) - placeRank(b));
+  livePlaces = out.sort((a, b) => placeRank(a) - placeRank(b) || a.id.localeCompare(b.id));
   liveLoaded =
     out.length > 0 ||
     osmBox === activeBox ||
@@ -1122,7 +1259,7 @@ function mergePlaces() {
 }
 function readTilePlaces() {
   if (!vectorReady || zoom < minPoiZoom || tab !== "map") return;
-  let b = viewport(),
+  let b = viewport(0.35),
     out = [],
     seen = new Set();
   try {
@@ -1135,14 +1272,18 @@ function readTilePlaces() {
         let [lng, lat] = coords,
           cat = categoryForPlace(p),
           name = p["name:de"] || p.name || cats[cat];
-        if (!poiCats.includes(cat) || !inside({ lat, lng }, b)) continue;
+        if (!poiCats.includes(displayCategory(cat)) || !inside({ lat, lng }, b)) continue;
         let key = cat + ":" + lat.toFixed(5) + ":" + lng.toFixed(5);
         if (seen.has(key)) continue;
         seen.add(key);
         out.push({ id: "tile:" + key, name, cat, lat, lng });
       }
     }
-    tilePlaces = out;
+    const loaded = new Set(out.map((place) => place.id));
+    tilePlaces = [
+      ...out,
+      ...tilePlaces.filter((place) => inside(place, b) && !loaded.has(place.id)),
+    ];
     mergePlaces();
   } catch {}
 }
@@ -1181,15 +1322,7 @@ function schedulePlaces() {
   let box = [b.south, b.west, b.north, b.east]
     .map((x) => x.toFixed(5))
     .join(",");
-  if (activeBox !== box) {
-    activeBox = box;
-    tilePlaces = [];
-    if (osmBox !== box) {
-      osmPlaces = [];
-      osmBox = "";
-    }
-    mergePlaces();
-  }
+  activeBox = box;
   readTilePlaces();
   if (!appConfig.overpassEnabled || osmBox === box) {
     mergePlaces();
@@ -1390,58 +1523,24 @@ function renderCalendar() {
   );
 }
 function renderClock() {
-  let t =
-      parseTime($("time").value) ||
-      `${pad(new Date().getHours())}:${pad(new Date().getMinutes())}`,
-    v = t.split(":").map(Number);
-  picker.innerHTML = `<div class="wheel-label"><span>Stunde</span><span>Minute</span></div><div class="wheelbox">${[24, 60].map((n, i) => `<div class="wheel" data-wheel="${i}" tabindex="0" aria-label="${i ? "Minuten" : "Stunden"}">${Array.from({ length: n }, (_, j) => `<button type="button" data-num="${j}">${pad(j)}</button>`).join("")}</div>`).join("<b>:</b>")}</div>`;
-  let wheels = [...picker.querySelectorAll(".wheel")];
-  let apply = (i, j) => {
-    v[i] = j;
-    draft.time = v.map(pad).join(":");
-    $("time").value = draft.time;
-    wheels[i]
-      .querySelectorAll("button")
-      .forEach((b, k) => b.classList.toggle("chosen", k === j));
-  };
-  wheels.forEach((w, i) => {
-    w.scrollTop = v[i] * 32;
-    w.children[v[i]].classList.add("chosen");
-    let armed = false;
-    w.addEventListener("pointerdown", () => (armed = true));
-    w.addEventListener("wheel", () => (armed = true), { passive: true });
-    w.addEventListener("scroll", () => {
-      if (armed)
-        apply(
-          i,
-          Math.max(
-            0,
-            Math.min(w.children.length - 1, Math.round(w.scrollTop / 32)),
-          ),
-        );
-    });
-    w.querySelectorAll("button").forEach(
-      (b) =>
-        (b.onclick = () => {
-          armed = true;
-          apply(i, +b.dataset.num);
-          w.scrollTo({ top: +b.dataset.num * 32, behavior: "smooth" });
-        }),
-    );
-    w.onkeydown = (e) => {
-      if (["ArrowUp", "ArrowDown"].includes(e.key)) {
-        e.preventDefault();
-        armed = true;
-        let j = Math.max(
-          0,
-          Math.min(
-            w.children.length - 1,
-            v[i] + (e.key === "ArrowDown" ? 1 : -1),
-          ),
-        );
-        apply(i, j);
-        w.scrollTop = j * 32;
-      }
+  const now = new Date();
+  const values = (parseTime($("time").value) ||
+    `${pad(now.getHours())}:${pad(now.getMinutes())}`).split(":").map(Number);
+  picker.innerHTML = `<div class="clock-picker">${["Stunde", "Minute"].map((label, index) => `
+    <div><span>${label}</span>
+    <button type="button" class="secondary" data-unit="${index}" data-delta="1" aria-label="${label} erhöhen">+</button>
+    <output>${pad(values[index])}</output>
+    <button type="button" class="secondary" data-unit="${index}" data-delta="-1" aria-label="${label} verringern">−</button>
+    </div>`).join("")}</div>`;
+  const outputs = picker.querySelectorAll("output");
+  picker.querySelectorAll("[data-unit]").forEach((button) => {
+    button.onclick = () => {
+      const index = Number(button.dataset.unit);
+      const limit = index === 0 ? 24 : 60;
+      values[index] = (values[index] + Number(button.dataset.delta) + limit) % limit;
+      outputs[index].textContent = pad(values[index]);
+      draft.time = values.map(pad).join(":");
+      $("time").value = draft.time;
     };
   });
 }
@@ -1805,6 +1904,7 @@ function showAuth(mode) {
         : `<button id="authSwitch" class="secondary">
     ${mode === "login" ? "Einladung einlösen" : "Zur Anmeldung"}</button>`
     }`;
+  paginatePanel(gate);
   if ($("authSwitch"))
     $("authSwitch").onclick = () =>
       showAuth(mode === "login" ? "redeem" : "login");
@@ -1836,6 +1936,7 @@ function enterApp(user) {
   statusText();
   render();
   startVector();
+  locatePlayer();
   pollMissions();
   window.addEventListener("offline", statusText);
   window.addEventListener("online", () => {

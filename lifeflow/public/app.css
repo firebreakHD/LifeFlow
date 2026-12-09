@@ -174,6 +174,7 @@ header {
 .map-pin {
   pointer-events: auto;
   position: absolute;
+  inset: 0 auto auto 0;
   transform: translate(-50%, -50%);
   width: 32px;
   height: 32px;
@@ -223,16 +224,21 @@ header {
   z-index: 6;
 }
 .map-pin.user {
-  background: #3467e8;
-  border: 3px solid white;
-  width: 23px;
-  height: 23px;
-  z-index: 4;
+  pointer-events: none;
+  background: #19374b;
+  color: #b6fbff;
+  border: 2px solid #d3fbff;
+  width: 31px;
+  height: 31px;
+  z-index: 8;
+  box-shadow: 0 0 0 4px #14c9ec80, 0 3px 14px #131723;
 }
 .map-pin.user svg {
-  width: 13px;
-  height: 13px;
-  fill: white;
+  width: 17px;
+  height: 17px;
+  fill: #71edff;
+  stroke: #e4feff;
+  transform: rotate(var(--player-heading, 0deg));
 }
 .map-tools {
   position: absolute;
@@ -790,7 +796,8 @@ body {
   overscroll-behavior: none;
 }
 body {
-  touch-action: manipulation;
+  touch-action: none;
+  -webkit-text-size-adjust: 100%;
 }
 .shell,
 .workspace,
@@ -1055,67 +1062,14 @@ header {
   color: #ff9bcc;
 }
 .calendar-grid button.chosen,
-.wheel button.chosen {
-  background: #f36ba6;
-  color: #24152b;
-  font-weight: 850;
-}
-.wheelbox {
-  display: grid;
-  grid-template-columns: 1fr 10px 1fr;
-  align-items: center;
-  gap: 5px;
-  position: relative;
-}
-.wheelbox:before {
-  content: "";
-  position: absolute;
-  left: 0;
-  right: 0;
-  height: 32px;
-  top: 50%;
-  transform: translateY(-50%);
-  background: #ffffff12;
-  border-radius: 6px;
-  pointer-events: none;
-}
-.wheel-label {
-  display: flex;
-  justify-content: space-around;
-  font-size: 11px;
-  color: var(--muted);
-  margin: 3px;
-}
-.wheel {
-  height: 160px;
-  padding: 64px 0;
-  overflow-y: auto;
-  overflow-x: hidden;
-  scrollbar-width: none;
-  scroll-snap-type: y mandatory;
-  overscroll-behavior: contain;
-  touch-action: pan-y;
-}
-.wheel::-webkit-scrollbar {
-  display: none;
-}
-.wheel button {
-  display: block;
-  width: 100%;
-  height: 32px;
-  background: transparent;
-  color: #ead6e8;
-  font-size: 17px;
-  scroll-snap-align: center;
-  border-radius: 5px;
-}
-.wheelbox b {
-  text-align: center;
-  color: #ff9bcc;
-}
-.wheel button:focus-visible {
-  outline-offset: -2px;
-}
+
+
+
+
+
+
+
+
 #vectorMap {
   position: absolute;
   inset: 0;
@@ -1286,10 +1240,7 @@ header {
   .calendar-grid button {
     height: 25px;
   }
-  .wheel {
-    height: 128px;
-    padding: 48px 0;
-  }
+
 }
 @media (prefers-reduced-motion: reduce) {
   * {
@@ -1311,14 +1262,18 @@ header {
 .map:not(.vector-native) #vectorMap {
   pointer-events: none;
 }
+#vectorMap .maplibregl-canvas-container {
+  position: absolute;
+  inset: 0;
+}
 #vectorMap canvas {
   pointer-events: auto;
 }
-.map.vector-native {
+.map.vector-native, #vectorMap .maplibregl-canvas {
   touch-action: none;
 }
 .map-pin {
-  will-change: left, top;
+  will-change: translate;
 }
 .mapstatus {
   max-width: 85%;
@@ -1392,7 +1347,8 @@ header {
   scrollbar-width: none;
 }
 .page {
-  overflow-y: auto;
+  overflow: hidden;
+  touch-action: none;
 }
 #filterbox {
   max-height: calc(100% - 54px);
@@ -1406,12 +1362,8 @@ header {
   }
 }
 @media (max-height: 420px) {
-  .workspace:has(#missionForm) {
-    overflow-y: auto;
-    scrollbar-width: none;
-  }
   .workspace:has(#missionForm) .mapwrap {
-    flex: 0 0 100px;
+    min-height: 65px;
   }
 }
 
@@ -1549,5 +1501,75 @@ header {
     max-height: none;
     border: 0;
     border-radius: 0;
+  }
+}
+
+/* Panels are moved with their own arrows. Page gestures belong to the map. */
+.paged-panel {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  overflow: hidden;
+}
+#filterbox.paged-panel,
+.sheet.paged-panel,
+.page.paged-panel,
+.account-gate.paged-panel {
+  overflow: hidden;
+}
+.sheet.paged-panel {
+  max-height: 58%;
+}
+.panel-viewport {
+  flex: 0 1 auto;
+  min-height: 0;
+  overflow: hidden;
+  touch-action: none;
+}
+.panel-pager {
+  display: flex;
+  justify-content: center;
+  gap: 6px;
+  flex: none;
+  padding-top: 5px;
+}
+.panel-pager button {
+  min-width: 46px;
+  min-height: 30px;
+  color: #ffe4ef;
+  background: #5b365f;
+  border-radius: 6px;
+}
+.clock-picker {
+  display: flex;
+  gap: 15px;
+}
+.clock-picker > div {
+  display: grid;
+  flex: 1;
+  gap: 5px;
+  justify-items: stretch;
+  text-align: center;
+}
+.clock-picker button {
+  min-height: 27px;
+  padding: 2px;
+}
+.clock-picker output {
+  font-size: 19px;
+  font-weight: 800;
+}
+#gps.located {
+  color: #b6fbff;
+  border-color: #71dcea;
+}
+#gps.locating {
+  opacity: 0.65;
+}
+@media (pointer: coarse) {
+  input, textarea, select,
+  .form input, .form textarea, .form select,
+  .searchbar input {
+    font-size: 16px;
   }
 }

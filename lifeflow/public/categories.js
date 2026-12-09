@@ -4,7 +4,7 @@ export const poiLabels = Object.freeze({
   doctor: 'Arzt / Gesundheit',
   pharmacy: 'Apotheke',
   sport: 'Sport / Sportanlage',
-  food: 'Essen',
+  food: 'Essen / Café / Bäckerei',
   coffee: 'Café / Bäckerei',
   shop: 'Geschäfte',
   hair: 'Friseur / Beauty',
@@ -104,4 +104,10 @@ export function missionCategory(placeCategory, title) {
     return placeCategory;
   }
   return categoryFromName(title);
+}
+
+export function displayCategory(category) {
+  if (category === 'pharmacy' || category === 'health') return 'doctor';
+  if (category === 'coffee') return 'food';
+  return category;
 }
