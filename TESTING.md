@@ -1,5 +1,11 @@
 # LifeFlow prüfen
 
+## Anmeldung und Missionsmeldungen in 0.3.0
+
+- Chromium mit nachgestelltem Home-Assistant-Ingress im eingebetteten Fenster. Geprüft wurden erfolgreiche Anmeldung, fehlendes Sitzungscookie, vorübergehender HTTP 401 von Home Assistant und abgelaufene LifeFlow-Sitzung ohne Neuladeschleife.
+- Zwei Browser-Sitzungen mit echter Karte und nachgestellten Suchantworten. Annahme und Abschluss erschienen beim Partner mit Zeitstempel und Ungelesen-Zähler. Auch der Missionszähler und das Gelesen-Markieren wurden geprüft.
+- VAPID-Signatur und verschlüsselte Push-Nachricht lokal mit der mitgelieferten Bibliothek erzeugt und geprüft. Die Zustellung auf einem physischen Handy steht aus.
+
 ## Handy-Gesten und Standort in 0.2.2
 
 - Chromium mit Touch- und Handy-Emulation: GPS beim Start mit simulierter Geräteposition, Pinch-Zoom der Karte, Ziehen direkt auf einem Ortssymbol und Ein- und Ausblenden von Orten am Kartenrand während des Ziehens.

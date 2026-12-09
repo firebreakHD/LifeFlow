@@ -41,6 +41,14 @@ MapLibre lädt Kartendaten direkt vom konfigurierten Anbieter. Dieser sieht die 
 - Die relative API unter `api/v1/` stellt `session`, `setup`, `login`, `redeem`, `invite`, `role`, `password`, `logout`, `missions`, `search`, `reverse` und `places` bereit. Der Browser sendet `X-LifeFlow-Request: 1`. Die Session liegt in einem HttpOnly-Cookie. Eine stabile `requestId` macht die Auftragserstellung bei Wiederholung idempotent. `updatedAt` verhindert, dass veraltete Bearbeitungen neuere Zustände überschreiben.
 - Bei einer Passwortänderung werden vorhandene Sitzungen beendet. Bei verlorenem Passwort kann ein Betreiber mit Zugriff auf das laufende Containerdateisystem `node /app/recover.js <Benutzername>` verwenden und das neue Passwort über Standardeingabe übergeben. Im Container wird `/data` verwendet. Bei typischen HAOS-Installationen braucht dieser Wartungsvorgang administrativen Zugriff auf den Add-on-Container oder eine Wiederherstellung aus einem gesicherten Stand.
 
+## Missionsmeldungen und Push
+
+Das Glockensymbol zeigt dem Partner neue Ereignisse zu selbst erstellten Missionen. Beim Annehmen, Abschließen oder Wiederöffnen speichert LifeFlow die Uhrzeit und den Spieler. Über **Alle gelesen** lässt sich der Ungelesen-Zähler zurücksetzen. Der Zähler neben **Missionen** zählt die angezeigten Missionen einschließlich abgeschlossener Aufträge.
+
+Handy-Push lässt sich über **Glocke → Handy-Push einschalten** in der eigenständigen HTTPS-Web-App pro Gerät aktivieren. Auf dem iPhone muss LifeFlow zuerst über Safari zum Home-Bildschirm hinzugefügt und von dort geöffnet werden. Push wird über den Dienst des jeweiligen Browsers zugestellt. Die Meldung auf dem Sperrbildschirm enthält weder den Missionstitel noch die Zieladresse. Die Push-Schlüssel bleiben in der LifeFlow-Datenbank. Auf dem laufenden HAOS-System wird die mitgelieferte Web-Push-Bibliothek verwendet.
+
+Für die Aktualisierung der mitgelieferten JavaScript-Bibliothek lokal in `lifeflow` die exakten Abhängigkeiten über `npm ci` installieren und `npm run bundle:push` ausführen. Die Drittanbieter-Lizenzen stehen in `vendor/web-push-LICENSES.md`.
+
 ## Backup, Update und Wiederherstellung
 
 Erstelle vor einem Update ein Home-Assistant-Backup der LifeFlow-App. SQLite speichert Haushalte, Konten, Sitzungen und Aufträge unter `/data/lifeflow.sqlite`. Bei einem manuellen Offline-Backup den Container vor dem Kopieren stoppen und das gesamte Datenverzeichnis sichern.

@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.3.0
+
+- Die Anmeldung bestätigt das Sitzungscookie, bevor die Karte erscheint. LifeFlow zeigt bei einer unterbrochenen Home-Assistant-Sitzung einen Hinweis ohne Neuladeschleife.
+- Meldungen für Annahme, Abschluss und erneutes Öffnen einer Mission, mit Zeitstempel und Ungelesen-Zähler.
+- Optionaler Handy-Push für die eigenständige HTTPS-Web-App.
+- Missionskarten mit farbigen Statusmarken und einem dezenten Zähler in der unteren Navigation.
+
 ## 0.2.2
 
 - Karten-Ziehen und Pinch-Zoom funktionieren auch über anklickbaren Ortssymbolen. Die übrige Oberfläche bleibt fest. Lange Anzeigen lassen sich mit Pfeiltasten durchblättern.

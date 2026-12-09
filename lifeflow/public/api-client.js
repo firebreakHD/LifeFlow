@@ -5,11 +5,17 @@ export async function api(path, {method = 'GET', body, signal} = {}) {
     ...(body && {body: JSON.stringify(body)}),
     signal: signal || AbortSignal.timeout(22_000),
     cache: 'no-store',
+    credentials: 'same-origin',
   });
-  const result = await response.json();
-  if (!response.ok) {
-    const error = new Error(result.error || 'LifeFlow ist nicht erreichbar.');
+  const isJson = response.headers.get('content-type')?.includes('application/json');
+  const result = isJson ? await response.json() : null;
+  if (!response.ok || !result) {
+    const unavailable = !isJson && location.pathname.includes('/api/hassio_ingress/');
+    const error = new Error(result?.error || (unavailable
+      ? 'Home Assistant hat den Zugriff unterbrochen. Öffne LifeFlow erneut über die Seitenleiste.'
+      : 'LifeFlow ist nicht erreichbar.'));
     error.status = response.status;
+    error.code = result?.code;
     throw error;
   }
   return result;

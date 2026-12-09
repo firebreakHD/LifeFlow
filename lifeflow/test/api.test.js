@@ -151,6 +151,18 @@ test('API: Konten, Kategorien, Rollen, Synchronisation, Anbieter und Neustart', 
     body: {status: 'done', updatedAt: active.data.mission.updated_at}});
   assert.equal(done.data.mission.status, 'done');
   assert.equal((await fetchAPI('missions', {cookie: partner.cookie})).data.missions[0].status, 'done');
+  const inbox = await fetchAPI('notifications', {cookie: partner.cookie});
+  assert.equal(inbox.data.unread, 2);
+  assert.deepEqual(inbox.data.items.map(item => item.kind), ['completed', 'accepted']);
+  assert.ok(inbox.data.items.every(item => item.mission_id === mission.id && item.actor_name === 'player'));
+  assert.equal((await fetchAPI('notifications', {cookie: outsider.cookie})).data.items.length, 0);
+  assert.equal((await fetchAPI('notifications', {cookie: player.cookie})).data.items.length, 0);
+  assert.equal((await fetchAPI('notifications/read', {cookie: partner.cookie, body: {through: inbox.data.items[0].id}})).data.unread, 0);
+  assert.ok((await fetchAPI('notifications', {cookie: partner.cookie})).data.items.every(item => item.read_at));
+  assert.match((await fetchAPI('push', {cookie: partner.cookie})).data.publicKey, /^[A-Za-z0-9_-]{80,90}$/);
+  assert.equal((await fetchAPI('push', {cookie: partner.cookie, body: {
+    endpoint: 'https://localhost/push', keys: {auth: 'invalid', p256dh: 'invalid'},
+  }})).status, 400);
   assert.equal((await fetchAPI('missions/' + mission.id, {cookie: player.cookie, method: 'PATCH',
     body: {status: 'open', updatedAt: mission.updated_at}})).status, 409);
 
@@ -174,6 +186,7 @@ test('API: Konten, Kategorien, Rollen, Synchronisation, Anbieter und Neustart', 
   await stop();
   await start();
   assert.equal((await fetchAPI('missions', {cookie: player.cookie})).data.missions[0].status, 'done');
+  assert.equal((await fetchAPI('notifications', {cookie: partner.cookie})).data.items.length, 2);
   const changed = await fetchAPI('password', {cookie: player.cookie, body: {currentPassword: password, password: password + '!'}});
   assert.equal(changed.status, 200);
   assert.equal((await fetchAPI('missions', {cookie: player.cookie})).status, 401);

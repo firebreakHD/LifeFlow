@@ -26,6 +26,7 @@ const paths = {
   pharmacy:
     '<rect x="3" y="3" width="18" height="18" rx="4"/><path d="M12 7v10M7 12h10"/>',
   search: '<circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 5 5"/>',
+  bell: '<path d="M18 8a6 6 0 0 0-12 0c0 7-2 7-2 9h16c0-2-2-2-2-9m-8 12a2 2 0 0 0 4 0"/>',
   filter:
     '<path d="M4 6h16M7 12h10M10 18h4"/><circle cx="8" cy="6" r="2" fill="currentColor"/><circle cx="16" cy="12" r="2" fill="currentColor"/>',
   gps: '<circle cx="12" cy="12" r="7"/><circle cx="12" cy="12" r="2"/><path d="M12 2v3m0 14v3M2 12h3m14 0h3"/>',
@@ -103,7 +104,9 @@ let toastTimer,
   tilesOk = false,
   searchEpoch = 0,
   geoEpoch = 0,
-  syncFailed = false;
+  syncFailed = false,
+  ingressUnavailable = false;
+let unread = 0;
 function toast(t) {
   $("toast").textContent = t;
   $("toast").classList.remove("hidden");
@@ -123,7 +126,7 @@ function statusText() {
             ? "Ortsdaten nicht erreichbar"
             : "Orte werden automatisch geladen";
   $("mapstatus").textContent =
-    syncFailed || !navigator.onLine
+    ingressUnavailable ? "Home-Assistant-Zugang unterbrochen" : syncFailed || !navigator.onLine
       ? "Offline · Synchronisierung unterbrochen"
       : !tilesOk
         ? vectorLoading
@@ -742,7 +745,7 @@ function renderSheetContent() {
     const canPlay = role === "player" && q.recipient_id === account.id;
     const canEdit = role === "partner" && q.creator_id === account.id;
     const actions = canPlay
-      ? `<button class="primary" id="progress">${ico(q.status === "open" ? "play" : q.status === "active" ? "check" : "plus")} ${q.status === "open" ? "Mission starten" : q.status === "active" ? "Abschließen" : "Wieder öffnen"}</button>`
+      ? `<button class="primary" id="progress">${ico(q.status === "open" ? "play" : q.status === "active" ? "check" : "plus")} ${q.status === "open" ? "Mission annehmen" : q.status === "active" ? "Abschließen" : "Wieder öffnen"}</button>`
       : canEdit ? `<button class="primary" id="editMission">${ico("list")} Bearbeiten</button><button class="secondary" id="deleteMission">Löschen</button>` : "";
     s.innerHTML = `<div class="handle"></div><div class="missionline"><div class="missionico">${ico(placeIcon(q.cat))}</div><div class="copy"><div class="reward">${status(q).toUpperCase()} · ${E(cats[displayCategory(q.cat)] || "Mission")}</div><h2>${E(q.title)}</h2></div><button class="x" id="closeSheet" aria-label="Schließen">${ico("close")}</button></div><p class="sub">${ico("pin")} ${E(q.address || "Kartenpunkt")}${fmt(q) ? " · " + E(fmt(q)) : ""}</p>${q.description ? `<p class="sub">${E(q.description)}</p>` : ""}<div class="actions">${actions}<button class="secondary" id="route">${ico("nav")} Route</button></div>`;
     $("closeSheet").onclick = () => {
@@ -783,8 +786,12 @@ function renderPage() {
   let p = $("page");
   p.panelPaging?.disconnect();
   p.classList.remove("paged-panel");
+  if (tab === "notifications") {
+    renderInbox(p);
+    return;
+  }
   if (tab === "list") {
-    let size = Math.max(1, Math.floor((p.clientHeight - 100) / 66)),
+    let size = Math.max(1, Math.floor((p.clientHeight - 105) / 87)),
       pages = Math.max(1, Math.ceil(quests.length / size));
     listPage = Math.min(listPage, pages - 1);
     p.innerHTML = `<h2>Missionen</h2>${
@@ -792,8 +799,18 @@ function renderPage() {
         ? quests
             .slice(listPage * size, (listPage + 1) * size)
             .map(
-              (q) =>
-                `<button class="item" data-q="${E(q.id)}"><span class="missionico">${ico(placeIcon(q.cat))}</span><span><strong>${E(q.title)}</strong><small>${q.recipient_name ? "Für " + E(q.recipient_name) + " · " : ""}${E(q.address)} · ${status(q)}</small></span><span class="reward">${q.status === "done" ? "✓" : ""}</span></button>`,
+              (q) => {
+                const state = q.status;
+                const badge = state === "done" ? "Erledigt" : state === "active" ? "Angenommen" : "Offen";
+                const forPlayer = q.recipient_name ? `Für ${E(q.recipient_name)}` : "";
+                return `<button class="item mission-card mission-${state}" data-q="${E(q.id)}">
+                  <span class="missionico">${ico(placeIcon(q.cat))}</span>
+                  <span class="mission-copy"><strong>${E(q.title)}</strong>
+                  <small>${ico("pin")} ${E(q.address || "Ort auf der Karte")}</small>
+                  ${forPlayer ? `<small>${forPlayer}</small>` : ""}</span>
+                  <span class="mission-badge">${ico(state === "done" ? "check" : state === "active" ? "play" : "list")}${badge}</span>
+                </button>`;
+              },
             )
             .join("")
         : '<p class="note">Keine Missionen.</p>'
@@ -826,7 +843,7 @@ function render() {
   closePicker();
   const isMap = tab === "map";
   $("heading").innerHTML =
-    `<b>${role === "player" ? "Spieler" : "Partner"}</b> / ${tab === "map" ? (role === "player" ? "Deine Missionen" : "Mission Control") : tab === "list" ? "Missionen" : "Einstellungen"}`;
+    `<b>${role === "player" ? "Spieler" : "Partner"}</b> / ${tab === "map" ? (role === "player" ? "Deine Missionen" : "Mission Control") : tab === "list" ? "Missionen" : tab === "notifications" ? "Meldungen" : "Einstellungen"}`;
   $("headingInfo").textContent =
     quests.filter((q) => q.status !== "done").length + " OFFEN";
   $("mapwrap").classList.toggle("hidden", !isMap);
@@ -839,9 +856,11 @@ function render() {
   ]
     .map(
       ([k, i, l]) =>
-        `<button data-tab="${k}" class="${tab === k ? "on" : ""}">${ico(i)}${l}</button>`,
+        `<button data-tab="${k}" class="${tab === k ? "on" : ""}">${ico(i)}<span>${l}${k === "list" ? '<span id="missionCount" class="mission-count"></span>' : ""}</span></button>`,
     )
     .join("");
+  updateMissionCount();
+  renderBell();
   $("nav")
     .querySelectorAll("[data-tab]")
     .forEach(
@@ -1570,11 +1589,17 @@ let changeGeneration = 0;
 let missionWritePending = false;
 
 function feedback(error) {
-  if (error.status === 401) return location.reload();
+  if (error.code === "LIFEFLOW_AUTH_REQUIRED") return showExpiredSession();
   toast(error.message || "Die Anfrage ist fehlgeschlagen.");
 }
 
+function updateMissionCount() {
+  const count = $("missionCount");
+  if (count) count.textContent = quests.length ? ` (${quests.length})` : "";
+}
+
 function updateMissionList(changed = false) {
+  updateMissionCount();
   if (selection && !quests.some((q) => q.id === selection)) selection = null;
   $("headingInfo").textContent =
     quests.filter((q) => q.status !== "done").length + " OFFEN";
@@ -1621,8 +1646,14 @@ async function pollMissions() {
   const started = changeGeneration;
   try {
     const data = await api("missions");
-    if (!missionWritePending && started === changeGeneration) {
+    if (!account || started !== changeGeneration) return scheduleMissionPoll();
+    if (!missionWritePending) {
       readTeam(data);
+      if (data.unread !== unread) {
+        unread = data.unread;
+        renderBell();
+        if (tab === "notifications" && !inboxNextRequested) loadInbox();
+      }
       const changed = JSON.stringify(data.missions) !== JSON.stringify(quests);
       if (changed) {
         quests = data.missions;
@@ -1631,12 +1662,21 @@ async function pollMissions() {
     }
     syncDelay = 3000;
     syncFailed = false;
+    ingressUnavailable = false;
   } catch (error) {
-    if (error.status === 401) return location.reload();
+    if (!account || started !== changeGeneration) return;
+    if (error.code === "LIFEFLOW_AUTH_REQUIRED") return showExpiredSession();
+    ingressUnavailable = error.status === 401 && appConfig.ingress;
     syncFailed = true;
     syncDelay = Math.min(syncDelay * 2, 30_000);
   }
   statusText();
+  scheduleMissionPoll();
+}
+
+function scheduleMissionPoll() {
+  if (!account) return;
+  clearTimeout(syncTimer);
   syncTimer = setTimeout(
     pollMissions,
     document.hidden ? Math.max(syncDelay, 15_000) : syncDelay,
@@ -1743,6 +1783,182 @@ function deleteMission(mission, button) {
   });
 }
 
+let inboxItems = [];
+let inboxCursor = null;
+let inboxRequest = 0;
+let inboxNextRequested = false;
+let inboxError = "";
+let inboxLoading = false;
+let pushRegistration;
+
+const inboxTypes = {
+  accepted: { label: "Angenommen", icon: "play" },
+  completed: { label: "Abgeschlossen", icon: "check" },
+  reopened: { label: "Wieder offen", icon: "list" },
+};
+
+function renderBell() {
+  const button = $("notificationToggle");
+  const visible = account && (role === "partner" || unread > 0 || tab === "notifications");
+  button.classList.toggle("hidden", !visible);
+  if (!visible) return;
+  button.classList.toggle("on", tab === "notifications");
+  button.setAttribute("aria-label", unread ? "Meldungen, " + unread + " ungelesen" : "Meldungen");
+  button.innerHTML = ico("bell") + (unread ? "<small>" + (unread > 99 ? "99+" : unread) + "</small>" : "");
+}
+
+function openInbox() {
+  if (!account) return;
+  closeSearch();
+  closeFilter();
+  tab = "notifications";
+  inboxItems = [];
+  inboxCursor = null;
+  inboxNextRequested = false;
+  inboxError = "";
+  inboxLoading = true;
+  if (location.hash === "#meldungen") history.replaceState(null, "", location.pathname + location.search);
+  render();
+  loadInbox();
+}
+
+$("notificationToggle").onclick = () => {
+  if (tab === "notifications") {
+    tab = "map";
+    inboxRequest++;
+    render();
+  } else openInbox();
+};
+
+async function loadInbox(before) {
+  const requested = ++inboxRequest;
+  try {
+    const data = await api("notifications" + (before ? "?before=" + before : ""));
+    if (tab !== "notifications" || requested !== inboxRequest) return;
+    inboxItems = before ? [...inboxItems, ...data.items] : data.items;
+    inboxCursor = data.nextBefore;
+    inboxNextRequested = Boolean(before);
+    unread = data.unread;
+    inboxError = "";
+    renderBell();
+  } catch (error) {
+    if (tab !== "notifications" || requested !== inboxRequest) return;
+    inboxError = error.message;
+  } finally {
+    if (tab === "notifications" && requested === inboxRequest) {
+      inboxLoading = false;
+      renderPage();
+    }
+  }
+}
+
+function renderInbox(page) {
+  const format = new Intl.DateTimeFormat("de-AT", {
+    timeZone: appConfig.timezone, dateStyle: "medium", timeStyle: "short",
+  });
+  const cards = inboxItems.map((item) => {
+    const kind = inboxTypes[item.kind];
+    const canOpen = quests.some((mission) => mission.id === item.mission_id);
+    const tag = canOpen ? "button" : "article";
+    return `<${tag} class="inbox-event event-${item.kind} ${item.read_at ? "" : "event-unread"}"
+      ${canOpen ? `data-inbox-mission="${E(item.mission_id)}"` : ""}>
+      <span class="event-icon">${ico(kind.icon)}</span>
+      <span class="event-copy"><strong>${E(item.mission_title)}</strong><small>${E(item.actor_name)} · ${kind.label}</small>
+      <time datetime="${E(item.created_at)}">${E(format.format(new Date(item.created_at)))}</time></span>
+    </${tag}>`;
+  }).join("");
+  page.innerHTML = `<div class="inbox-head"><h2>Meldungen</h2>
+    ${unread && inboxItems.length ? '<button id="markInboxRead" class="secondary">Alle gelesen</button>' : ""}</div>
+    <div class="inbox-list">${cards || (inboxLoading ? '<p class="note">Meldungen werden geladen …</p>' :
+      '<p class="note">Sobald ein Spieler eine Mission annimmt oder abschließt, erscheint die Meldung hier.</p>')}</div>
+    ${inboxError ? `<p class="note" role="status">${E(inboxError)}</p><button id="retryInbox" class="secondary">Erneut versuchen</button>` : ""}
+    ${inboxCursor ? '<button id="olderInbox" class="secondary">Ältere Meldungen</button>' : ""}
+    <div class="inbox-push"><button id="pushToggle" class="secondary hidden"></button><p class="note" id="pushInfo"></p></div>`;
+  page.querySelectorAll("[data-inbox-mission]").forEach((button) => {
+    button.onclick = () => {
+      const mission = quests.find((q) => q.id === button.dataset.inboxMission);
+      if (!mission) return;
+      selection = mission.id;
+      draft = null;
+      focusPlace = null;
+      tab = "map";
+      render();
+      requestAnimationFrame(() => setView(mission.lat, mission.lng, 16));
+    };
+  });
+  if ($("retryInbox")) $("retryInbox").onclick = () => loadInbox();
+  if ($("olderInbox")) $("olderInbox").onclick = () => loadInbox(inboxCursor);
+  if ($("markInboxRead")) $("markInboxRead").onclick = async () => {
+    try {
+      const data = await api("notifications/read", {method: "POST", body: {through: inboxItems[0].id}});
+      unread = data.unread;
+      renderBell();
+      if (tab === "notifications") loadInbox();
+    } catch (error) { feedback(error); }
+  };
+  paginatePanel(page);
+  updatePushControls();
+}
+
+async function updatePushControls() {
+  const button = $("pushToggle");
+  const message = $("pushInfo");
+  if (!button || !message) return;
+  if (appConfig.ingress || !window.isSecureContext || !("PushManager" in window) || !("Notification" in window)) {
+    message.textContent = "Handy-Push ist in der eigenständigen, installierten HTTPS-Web-App verfügbar.";
+    return;
+  }
+  if (!pushRegistration) {
+    message.textContent = "Der Browser bereitet Handy-Push vor.";
+    return;
+  }
+  let subscription;
+  let publicKey;
+  try {
+    subscription = await pushRegistration.pushManager.getSubscription();
+    if (subscription) {
+      const status = await api("push/status", {method: "POST", body: {endpoint: subscription.endpoint}});
+      if (!status.enabled) {
+        await subscription.unsubscribe();
+        subscription = null;
+      }
+    }
+    if (!subscription) ({publicKey} = await api("push"));
+  } catch (error) {
+    message.textContent = error.message;
+    return;
+  }
+  if (!button.isConnected) return;
+  button.textContent = subscription ? "Handy-Push ausschalten" : "Handy-Push einschalten";
+  button.classList.remove("hidden");
+  message.textContent = subscription ? "Auf diesem Gerät eingeschaltet." : "";
+  button.onclick = async () => {
+    button.disabled = true;
+    try {
+      if (subscription) {
+        await api("push", {method: "DELETE", body: {endpoint: subscription.endpoint}});
+        await subscription.unsubscribe();
+      } else {
+        const permission = Notification.permission === "granted" ? "granted" : await Notification.requestPermission();
+        if (permission !== "granted") {
+          message.textContent = "Erlaube Benachrichtigungen in den Browser-Einstellungen.";
+          return;
+        }
+        const active = await pushRegistration.pushManager.subscribe({userVisibleOnly: true, applicationServerKey: publicKey});
+        try {
+          await api("push", {method: "POST", body: active.toJSON()});
+        } catch (error) {
+          await active.unsubscribe().catch(() => {});
+          throw error;
+        }
+      }
+      updatePushControls();
+    } catch (error) {
+      message.textContent = error.message || "Handy-Push konnte nicht geändert werden.";
+    } finally { button.disabled = false; }
+  };
+}
+
 function setAccountMessage(text) {
   const message = $("accountMessage");
   if (message) message.textContent = text;
@@ -1830,8 +2046,11 @@ function renderSettings(page) {
   };
   $("logout").onclick = async () => {
     try {
-      await api("logout", { method: "POST" });
-      location.reload();
+      const subscription = await pushRegistration?.pushManager.getSubscription().catch(() => null);
+      await api("logout", { method: "POST", body: {pushEndpoint: subscription?.endpoint} });
+      await subscription?.unsubscribe().catch(() => {});
+      leaveApp();
+      showAuth("login");
     } catch (error) {
       feedback(error);
     }
@@ -1875,7 +2094,7 @@ function renderSettings(page) {
   };
 }
 
-function showAuth(mode) {
+function showAuth(mode, message = "") {
   const gate = $("accountGate");
   const label = {
     setup: "Hauptkonto einrichten",
@@ -1897,7 +2116,7 @@ function showAuth(mode) {
     <input name="password" id="password" type="password" required minlength="12" maxlength="200"
       autocomplete="${mode === "login" ? "current-password" : "new-password"}">
     <button type="submit" class="primary">${label}</button>
-    <p id="authMessage" class="note" role="status"></p></form>
+    <p id="authMessage" class="note" role="status">${E(message)}</p></form>
     ${
       mode === "setup"
         ? ""
@@ -1914,11 +2133,24 @@ function showAuth(mode) {
     const button = form.querySelector("button");
     button.disabled = true;
     try {
+      if (appConfig.cookieSecure && location.protocol !== "https:" && !window.isSecureContext) {
+        throw new Error("Öffne " + (appConfig.ingress ? "Home Assistant" : "LifeFlow") + " über HTTPS. Über HTTP blockiert dein Browser die sichere Anmeldung.");
+      }
       const data = await api(mode, {
         method: "POST",
         body: Object.fromEntries(new FormData(form)),
       });
-      enterApp(data.user);
+      const confirmed = await api("session");
+      if (confirmed.user?.id !== data.user.id) {
+        if (appConfig.ingress && location.protocol !== "https:") {
+          throw new Error("Home Assistant konnte die Anmeldung nicht speichern. Öffne LifeFlow über HTTPS oder prüfe „ingress_secure_cookie“.");
+        }
+        throw new Error(appConfig.ingress
+          ? "Die Anmeldung wurde in Home Assistant nicht gespeichert. Öffne LifeFlow erneut über die Seitenleiste."
+          : "Der Browser konnte die Anmeldung nicht speichern. Prüfe, ob Cookies für LifeFlow erlaubt sind.");
+      }
+      appConfig = confirmed;
+      enterApp(confirmed.user);
     } catch (error) {
       $("authMessage").textContent =
         error.message || "LifeFlow ist nicht erreichbar.";
@@ -1928,40 +2160,78 @@ function showAuth(mode) {
   };
 }
 
+function leaveApp() {
+  account = null;
+  quests = [];
+  members = [];
+  unread = 0;
+  inboxItems = [];
+  inboxRequest++;
+  changeGeneration++;
+  clearTimeout(syncTimer);
+  cancelPlaces();
+  closePicker();
+  closeSearch();
+  closeFilter();
+  draft = null;
+  selection = null;
+  focusPlace = null;
+  userPos = null;
+  locationRequest++;
+  cameraTouched = false;
+  document.querySelector(".shell").classList.add("hidden");
+  $("accountGate").classList.remove("hidden");
+}
+
+function showExpiredSession() {
+  if (!account) return;
+  leaveApp();
+  showAuth("login", "Deine LifeFlow-Sitzung ist abgelaufen. Melde dich erneut an.");
+}
+
 function enterApp(user) {
   account = user;
   role = user.role;
+  tab = "map";
+  syncFailed = false;
+  ingressUnavailable = false;
   $("accountGate").classList.add("hidden");
   document.querySelector(".shell").classList.remove("hidden");
   statusText();
   render();
-  startVector();
+  if (!vector && vectorLoading) startVector();
   locatePlayer();
   pollMissions();
-  window.addEventListener("offline", statusText);
-  window.addEventListener("online", () => {
-    statusText();
-    schedulePlaces();
-    localityKey = "";
-    scheduleLocality();
-  });
-  if (
-    location.protocol === "https:" &&
-    !location.pathname.includes("/api/hassio_ingress/")
-  ) {
-    navigator.serviceWorker?.register("sw.js").catch(() => {});
+  if (location.hash === "#meldungen") openInbox();
+  if (!appConfig.ingress && window.isSecureContext) {
+    navigator.serviceWorker?.register("sw.js").then(() => navigator.serviceWorker.ready)
+      .then((registration) => {
+        pushRegistration = registration;
+        if (tab === "notifications" && account) updatePushControls();
+      }).catch(() => {});
   }
 }
+
+window.addEventListener("offline", statusText);
+window.addEventListener("online", () => {
+  statusText();
+  schedulePlaces();
+  localityKey = "";
+  scheduleLocality();
+});
+navigator.serviceWorker?.addEventListener("message", (event) => {
+  if (event.data?.type === "lifeflow:notifications" && account) openInbox();
+});
 
 async function initialize() {
   try {
     appConfig = await api("session");
     if (appConfig.user) enterApp(appConfig.user);
     else showAuth(appConfig.setupRequired ? "setup" : "login");
-  } catch {
+  } catch (error) {
     const gate = $("accountGate");
     gate.innerHTML =
-      '<div class="brand">Life<em>Flow</em></div><p>LifeFlow ist derzeit offline.</p>' +
+      `<div class="brand">Life<em>Flow</em></div><p>${E(error.message || "LifeFlow ist derzeit offline.")}</p>` +
       '<button class="secondary" id="retryStartup">Erneut versuchen</button>';
     $("retryStartup").onclick = initialize;
   }

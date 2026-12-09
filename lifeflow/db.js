@@ -92,6 +92,40 @@ const migrations = [`
     SELECT id FROM users WHERE household_id=quests.household_id AND role='player' AND id<>quests.creator_id
   );
   CREATE INDEX quests_recipient ON quests(household_id, recipient_id);
+`, `
+  CREATE TABLE mission_events (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    recipient_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    mission_id TEXT NOT NULL,
+    mission_title TEXT NOT NULL,
+    actor_name TEXT NOT NULL,
+    kind TEXT NOT NULL CHECK (kind IN ('accepted', 'completed', 'reopened')),
+    created_at TEXT NOT NULL,
+    read_at TEXT
+  ) STRICT;
+  CREATE INDEX mission_events_recipient ON mission_events(recipient_id, id DESC);
+  CREATE INDEX mission_events_unread ON mission_events(recipient_id) WHERE read_at IS NULL;
+
+  CREATE TABLE push_identity (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    public_key TEXT NOT NULL,
+    private_key TEXT NOT NULL
+  ) STRICT;
+  CREATE TABLE push_devices (
+    endpoint TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    p256dh TEXT NOT NULL,
+    secret TEXT NOT NULL
+  ) STRICT;
+  CREATE INDEX push_devices_user ON push_devices(user_id);
+  CREATE TABLE push_deliveries (
+    event_id INTEGER NOT NULL REFERENCES mission_events(id) ON DELETE CASCADE,
+    endpoint TEXT NOT NULL REFERENCES push_devices(endpoint) ON DELETE CASCADE,
+    attempts INTEGER NOT NULL DEFAULT 0,
+    next_at INTEGER NOT NULL,
+    PRIMARY KEY (event_id, endpoint)
+  ) STRICT;
+  CREATE INDEX push_deliveries_due ON push_deliveries(next_at);
 `];
 
 // Rebuilding a referenced table requires foreign keys to be off before BEGIN.

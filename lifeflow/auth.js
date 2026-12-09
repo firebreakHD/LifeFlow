@@ -236,5 +236,6 @@ export async function replacePassword(user, password) {
       throw new HttpError(409, 'Das Passwort wurde zwischenzeitlich geändert.');
     }
     db.prepare('DELETE FROM sessions WHERE user_id=?').run(user.id);
+    db.prepare('DELETE FROM push_devices WHERE user_id=?').run(user.id);
   });
 }

@@ -1573,3 +1573,142 @@ header {
     font-size: 16px;
   }
 }
+
+.mission-count {
+  color: #d3cad9b8;
+  font-size: 0.9em;
+  font-weight: 600;
+}
+.notification-toggle {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 42px;
+  min-height: 36px;
+  flex: none;
+  padding: 5px;
+  color: #ffd2e6;
+  background: #472945;
+  border: 1px solid #975778;
+  border-radius: 8px;
+}
+.notification-toggle.on {
+  color: #ff91c0;
+  border-color: #ff91c0;
+}
+.notification-toggle small {
+  position: absolute;
+  top: -4px;
+  right: -5px;
+  padding: 2px 4px;
+  min-width: 17px;
+  border-radius: 6px;
+  background: #ff9dcc;
+  color: #261627;
+  font-size: 10px;
+  font-weight: 800;
+}
+.mission-card, .inbox-event {
+  --state-color: #f5a1c9;
+  width: 100%;
+  min-height: 70px;
+  padding: 9px;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 9px;
+  text-align: left;
+  background: linear-gradient(110deg, #332139, #262032);
+  border: 1px solid #6c4a6b;
+  border-left: 3px solid var(--state-color);
+  border-radius: 7px;
+  color: var(--light);
+}
+.mission-card {
+  margin: 0 0 7px;
+}
+.mission-active, .event-accepted {
+  --state-color: #ffbd82;
+}
+.mission-done, .event-completed {
+  --state-color: #89e6d9;
+}
+.event-reopened {
+  --state-color: #c0aaff;
+}
+.mission-card .missionico, .event-icon {
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  border: 1px solid #976785;
+  border-radius: 6px;
+  color: var(--state-color);
+  background: #251b32;
+}
+.mission-copy, .event-copy {
+  display: grid;
+  min-width: 0;
+  gap: 3px;
+}
+.mission-copy strong, .event-copy strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.mission-copy small {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 11px;
+  color: #dfc7df;
+}
+.mission-copy small svg, .mission-badge svg {
+  width: 12px;
+  height: 12px;
+}
+.mission-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 5px;
+  font-size: 10px;
+  font-weight: 750;
+  border: 1px solid #755473;
+  color: var(--state-color);
+  border-radius: 5px;
+}
+.inbox-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+.inbox-head h2 {
+  margin: 0;
+}
+.inbox-list {
+  display: grid;
+  gap: 6px;
+  margin-bottom: 8px;
+}
+.inbox-event {
+  grid-template-columns: auto minmax(0, 1fr);
+}
+.inbox-event.event-unread {
+  background: linear-gradient(105deg, #52304b, #292135);
+  box-shadow: inset 0 0 0 1px #e280b52b;
+}
+.event-copy small {
+  color: var(--state-color);
+}
+.event-copy time {
+  color: #d5c4db;
+  font-size: 11px;
+}
+.inbox-push {
+  padding-top: 9px;
+  margin-top: 9px;
+  border-top: 1px solid #573c59;
+}

@@ -98,7 +98,7 @@ const { chromium } = require("playwright");
       /Schule \/ Bildung/,
     );
     await player
-      .getByRole("button", { name: "Missionen", exact: true })
+      .locator('[data-tab="list"]')
       .click();
     await player.getByRole("button", { name: /Billa Einkauf/ }).click();
     assert.equal(
@@ -113,12 +113,20 @@ const { chromium } = require("playwright");
     await partner
       .getByText(/abgeschlossen · schule/i)
       .waitFor({ timeout: 15000 });
+    await partner.getByRole("button", {name: "Meldungen, 2 ungelesen"}).click();
+    await partner.locator(".event-accepted").waitFor();
+    assert.match(await partner.locator(".event-completed").textContent(), /spieler · Abgeschlossen/);
+    assert.ok(await partner.locator(".event-accepted time").getAttribute("datetime"));
+    await partner.locator("#markInboxRead").click();
+    await partner.getByRole("button", {name: "Meldungen", exact: true}).waitFor();
+    await partner.locator("#notificationToggle").click();
+    assert.match(await player.locator("#missionCount").textContent(), /\(1\)/);
     await player.getByRole("button", {name: "Einstellungen"}).click();
     await player.locator('[data-role="partner"]').click();
     await player.locator('[data-role="partner"][aria-pressed="true"]').waitFor();
     assert.equal(await player.locator("#invite").isVisible(), true);
     await player.reload();
-    await player.getByRole("button", { name: "Missionen", exact: true }).click();
+    await player.locator('[data-tab="list"]').click();
     await player.getByRole("button", { name: /Billa Einkauf/ }).waitFor();
     await player.getByRole("button", { name: "Karte", exact: true }).click();
 

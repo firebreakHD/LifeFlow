@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { HttpError } from './auth.js';
 import { db, transaction } from './db.js';
+import { recordMissionEvent } from './notifications.js';
 import { categoryLabels, missionCategory } from './public/categories.js';
 
 const fields = `id, title, description, address, cat, place_category, lat, lng, date, time, status,
@@ -75,6 +76,7 @@ export function updateMission(user, id, input) {
     if (user.role === 'player' && current.recipient_id === user.id) {
       if (transitions[current.status] !== input.status) throw new HttpError(409, 'Ungültiger Statuswechsel.');
       db.prepare('UPDATE quests SET status=?, updated_at=? WHERE id=?').run(input.status, now, id);
+      recordMissionEvent(current, user, input.status, now);
     } else {
       if (user.role !== 'partner' || current.creator_id !== user.id) {
         throw new HttpError(403, 'Für diese Aktion brauchst du die passende Rolle für diese Mission.');

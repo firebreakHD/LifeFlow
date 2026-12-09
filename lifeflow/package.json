@@ -1,12 +1,16 @@
 {
   "name": "lifeflow",
-  "version": "0.2.2",
+  "version": "0.3.0",
   "directories": {
     "test": "test"
   },
   "scripts": {
     "test": "node --test",
-    "start": "node server.js"
+    "start": "node server.js",
+    "bundle:push": "npx --yes esbuild@0.27.2 node_modules/web-push/src/index.js --bundle --platform=node --target=node24 --format=cjs --legal-comments=eof --outfile=vendor/web-push.cjs"
   },
-  "type": "module"
+  "type": "module",
+  "dependencies": {
+    "web-push": "4.0.0"
+  }
 }

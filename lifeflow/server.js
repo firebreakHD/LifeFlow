@@ -9,6 +9,8 @@ import { authLimit, changePassword, changeRole, createSession, hasUsers, HttpErr
   publicUser, rateLimit, redeem, renewSession, sessionUser, setup, teamMembers } from './auth.js';
 import { createMission, listMissions, removeMission, updateMission } from './missions.js';
 import { geocode, visiblePlaces } from './providers.js';
+import { notificationPage, readNotifications, unreadCount } from './notifications.js';
+import { getPushKey, hasDevice, removeDevice, saveDevice, startPushDelivery } from './push.js';
 
 const {version} = JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf8'));
 const staticFiles = new Map([
@@ -66,6 +68,7 @@ async function api(req, res, path, search, secure, ingress) {
     if (renewed) res.setHeader('Set-Cookie', renewed);
     return json(res, {
       user: publicUser(user), setupRequired: !hasUsers(), version, timezone: config.timezone,
+      ingress, cookieSecure: secure,
       mapStyle: config.mapStyle, fallbackStyle: config.fallbackStyle, overpassEnabled: Boolean(config.overpass),
     });
   }
@@ -76,8 +79,9 @@ async function api(req, res, path, search, secure, ingress) {
     res.setHeader('Set-Cookie', createSession(authenticated, secure, ingress));
     return json(res, {user: publicUser(authenticated)});
   }
-  if (!user) throw new HttpError(401, 'Bitte melde dich erneut an.');
+  if (!user) return json(res, {error: 'Bitte melde dich erneut an.', code: 'LIFEFLOW_AUTH_REQUIRED'}, 401);
   if (path === '/logout' && method === 'POST') {
+    if (req.headers['content-type']) removeDevice(user, (await body(req)).pushEndpoint);
     res.setHeader('Set-Cookie', logout(req, secure, ingress));
     return json(res, {});
   }
@@ -93,7 +97,26 @@ async function api(req, res, path, search, secure, ingress) {
     res.setHeader('Set-Cookie', createSession(user, secure, ingress));
     return json(res, {});
   }
-  if (path === '/missions' && method === 'GET') return json(res, {missions: listMissions(user), user: publicUser(user), members: teamMembers(user)});
+  if (path === '/missions' && method === 'GET') return json(res, {
+    missions: listMissions(user), user: publicUser(user), members: teamMembers(user), unread: unreadCount(user),
+  });
+  if (path === '/notifications' && method === 'GET') return json(res, notificationPage(user, search));
+  if (path === '/notifications/read' && method === 'POST') {
+    return json(res, readNotifications(user, (await body(req)).through));
+  }
+  if (!ingress && path === '/push' && method === 'GET') return json(res, {publicKey: getPushKey()});
+  if (!ingress && path === '/push/status' && method === 'POST') {
+    return json(res, {enabled: hasDevice(user, (await body(req)).endpoint)});
+  }
+  if (!ingress && path === '/push' && method === 'POST') {
+    rateLimit('push:' + user.id, 12, 60_000);
+    saveDevice(user, await body(req));
+    return json(res, {});
+  }
+  if (!ingress && path === '/push' && method === 'DELETE') {
+    removeDevice(user, (await body(req)).endpoint);
+    return json(res, {});
+  }
   if (path === '/missions' && method === 'POST') return json(res, {mission: createMission(user, await body(req))}, 201);
   const match = path.match(/^\/missions\/([0-9a-f-]{36})$/);
   if (match && method === 'PATCH') return json(res, {mission: updateMission(user, match[1], await body(req))});
@@ -121,14 +144,18 @@ async function handle(req, res, ingress) {
   const apiPrefix = '/api/v1';
   if (path === '/health' && req.method === 'GET') return json(res, {status: 'ok', version});
   if (path.startsWith(apiPrefix + '/')) {
-    return api(req, res, path.slice(apiPrefix.length), url.searchParams, ingress ? config.ingressSecureCookie : Boolean(config.publicBase || config.ssl), ingress);
+    const secure = ingress
+      ? config.ingressSecureCookie || req.headers['x-forwarded-proto'] === 'https'
+      : Boolean(config.publicBase || config.ssl);
+    return api(req, res, path.slice(apiPrefix.length), url.searchParams, secure, ingress);
   }
   const file = staticFiles.get(path);
   if (!file || !['GET', 'HEAD'].includes(req.method)) throw new HttpError(404, 'Nicht gefunden.');
   if (!fileCache.has(path)) fileCache.set(path, await readFile(new URL('./public/' + file[0], import.meta.url)));
   res.writeHead(200, {
     'Content-Type': file[1],
-    'Cache-Control': path === '/' || path === '/sw.js' ? 'no-cache' : 'public, max-age=300',
+    'Cache-Control': ['/', '/app.js', '/api-client.js', '/app.css', '/sw.js'].includes(path)
+      ? 'no-cache' : 'public, max-age=300',
   });
   res.end(req.method === 'HEAD' ? undefined : fileCache.get(path));
 }
@@ -184,3 +211,5 @@ if (config.standalone) {
     if (!config.supervisor) process.exitCode = 1;
   }
 }
+
+startPushDelivery();
