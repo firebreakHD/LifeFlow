@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.1
+
+- Der Ortsname kann auch direkt aus den Kartenkacheln angezeigt werden, wenn der Suchdienst vorübergehend ausfällt.
+
 ## 0.2.0
 
 - Anklickbare Kartenorte über der Basiskarte, Ortsname an der Kartenmitte und neu gestaltete Kartenfilter.

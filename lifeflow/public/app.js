@@ -283,7 +283,10 @@ function startVector(style = appConfig.mapStyle, useFallback = true) {
       }
     });
     vector.on("idle", () => {
-      if (vectorReady && tab === "map") readTilePlaces();
+      if (vectorReady && tab === "map") {
+        readTilePlaces();
+        scheduleLocality();
+      }
     });
     vector.on("click", (event) => {
       if (vectorReady) mapClick(event.lngLat.lat, event.lngLat.lng);
@@ -896,38 +899,71 @@ async function reverseLookup(lat, lng) {
 
 let localityTimer;
 let localityKey = "";
-let lastLocality = "";
+let resolvedLocalityKey = "";
 const localityCache = new Map();
+
+function localityFromTiles() {
+  if (!vectorReady || resolvedLocalityKey === localityKey || zoom < 10) return;
+  const {width, height} = $("map").getBoundingClientRect();
+  const [lat, lng] = mapCenter;
+  const longitudeMeters = 111_000 * Math.cos(lat * Math.PI / 180);
+  const edgeLng = vector.unproject([width, height / 2]).lng;
+  let label = "";
+  let nearest = Math.max(1000, Math.abs(edgeLng - lng) * longitudeMeters);
+  for (const [sourceId, source] of Object.entries(vector.getStyle()?.sources || {})) {
+    if (source.type !== "vector") continue;
+    for (const place of vector.querySourceFeatures(sourceId, {sourceLayer: "place"})) {
+      const props = place.properties || {};
+      const name = props["name:de"] || props.name;
+      if (!name || !["city", "town", "village", "hamlet"].includes(props.class) ||
+          place.geometry?.type !== "Point") continue;
+      const [placeLng, placeLat] = place.geometry.coordinates;
+      const longitudeDelta = ((placeLng - lng + 540) % 360) - 180;
+      const distance = Math.hypot(longitudeDelta * longitudeMeters, (placeLat - lat) * 111_000);
+      if (distance < nearest) {
+        nearest = distance;
+        label = name;
+      }
+    }
+  }
+  $("mapstate").textContent = label;
+}
 
 function scheduleLocality() {
   if (tab !== "map") return;
   const [lat, lon] = mapCenter;
   const key = lat.toFixed(3) + "," + lon.toFixed(3);
-  if (key === localityKey) return;
+  if (zoom < 10) {
+    localityKey = "";
+    clearTimeout(localityTimer);
+    $("mapstate").textContent = "";
+    return;
+  }
+  if (key === localityKey) {
+    localityFromTiles();
+    return;
+  }
   localityKey = key;
   clearTimeout(localityTimer);
   const known = localityCache.get(key);
   if (known) {
-    lastLocality = known;
+    resolvedLocalityKey = key;
     $("mapstate").textContent = known;
     return;
   }
-  if (zoom < 10) {
-    $("mapstate").textContent = "";
-    return;
-  }
+  $("mapstate").textContent = "";
+  localityFromTiles();
   localityTimer = setTimeout(async () => {
     try {
       const result = await api("reverse?" + new URLSearchParams({lat, lon}));
-      if (localityKey !== key) return;
-      lastLocality = result.places[0]?.locality || "";
-      $("mapstate").textContent = lastLocality;
-      if (lastLocality) {
-        localityCache.set(key, lastLocality);
-        if (localityCache.size > 60) localityCache.delete(localityCache.keys().next().value);
-      }
+      const locality = result.places[0]?.locality;
+      if (localityKey !== key || !locality) return;
+      resolvedLocalityKey = key;
+      $("mapstate").textContent = locality;
+      localityCache.set(key, locality);
+      if (localityCache.size > 60) localityCache.delete(localityCache.keys().next().value);
     } catch {
-      if (localityKey === key) localityKey = "";
+      if (localityKey === key) localityFromTiles();
     }
   }, 420);
 }
@@ -1805,6 +1841,8 @@ function enterApp(user) {
   window.addEventListener("online", () => {
     statusText();
     schedulePlaces();
+    localityKey = "";
+    scheduleLocality();
   });
   if (
     location.protocol === "https:" &&

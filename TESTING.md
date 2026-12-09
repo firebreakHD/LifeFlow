@@ -1,5 +1,9 @@
 # LifeFlow prüfen
 
+## Ortsname aus den Kartenkacheln in 0.2.1
+
+Chromium: Photon-Reverse-Abfragen während des Tests deaktiviert. Melk wurde aus den Kartenkacheln als Ort angezeigt und ein echtes Ortssymbol ließ sich anklicken.
+
 ## Team, Karte und HTTPS ab 0.2.0
 
 - Chromium: echter Ort Kilb im Kartenkopf, Filter ein und aus, Klick auf ein POI-Symbol, Mission zwischen zwei Sitzungen, sichtbarer Rollenwechsel, Anmeldung nach Reload und Navigation am unteren Rand.
